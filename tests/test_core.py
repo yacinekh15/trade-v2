@@ -106,3 +106,40 @@ def test_scan_symbol_routes_htf_candles_to_v2_only():
     out = scan_symbol("TESTUSDT", "1h", c, "KDRX_V2", None, c[:200])
     assert len(out) == 1 and out[0]["setup_type"] == "KDRX_V2" and out[0]["available_conditions"] == 5
     assert higher_timeframe("15m") == "1h" and higher_timeframe("4h") == "1d"
+
+
+# ---- Server-side auto scan ----
+from auto_scan import run_auto_scan, parse_jobs
+
+
+def _fake_scan_factory(signal_symbols):
+    def fake(batch, tf, strategy, *a):
+        res = [{"symbol": s, "setup_type": strategy, "signal": s in signal_symbols, "score": 100,
+                "entry_reference": 1.0, "reasons": [], "trade_plan": None} for s in batch]
+        return {"results": res, "signals": [r for r in res if r["signal"]], "failed": [], "skipped": []}
+    return fake
+
+
+def test_auto_scan_rotates_batches_and_alerts_only_on_new_signals():
+    store, sent = {}, []
+    get = lambda k, d=None: store.get(k, d)
+    def put(k, v): store[k] = v
+    coins = [f"C{i}USDT" for i in range(130)]
+    jobs = [("KDRX_V2", "1h")]
+    scan = _fake_scan_factory({"C1USDT"})
+    r1 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
+    assert r1["batch"].startswith("1-60") and r1["new_signals"] == ["C1USDT KDRX_V2 1h"] and len(sent) == 1
+    run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
+    r3 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
+    assert r3["sweep_done"] is True
+    r4 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
+    assert r4["batch"].startswith("1-60") and r4["new_signals"] == [] and len(sent) == 1   # still active -> no repeat
+    store["autoscan:state:v1"]["cursor"] = 0
+    run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, _fake_scan_factory(set()))
+    store["autoscan:state:v1"]["cursor"] = 0
+    r6 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
+    assert r6["new_signals"] == ["C1USDT KDRX_V2 1h"] and len(sent) == 2                  # ended, then new again
+
+
+def test_auto_scan_job_parsing_ignores_bad_entries():
+    assert parse_jobs("KDRX_V2:1h, KDRX_V2:4h, NOPE:1h, KDRX_V2:3h") == [("KDRX_V2", "1h"), ("KDRX_V2", "4h")]

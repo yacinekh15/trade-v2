@@ -141,3 +141,32 @@ async def add_paper_trade(trade: PaperTrade):
     row={"id":int(time.time()*1000),**trade.model_dump(),"created_at":time.time(),"status":"OPEN"}
     rows.insert(0,row);_save("paper_trades",rows[:200])
     return {"ok":True,"trade":row}
+
+
+# ---- Server-side Auto Scan (runs without a browser; called by an external timer) ----
+from auto_scan import run_auto_scan, parse_jobs, STATE_KEY as AUTO_STATE_KEY
+
+def _auto_scan(secret, header):
+    _auth(secret, header)
+    setting = _load("settings:telegram", {"enabled": TELEGRAM_ENABLED_DEFAULT}) or {}
+    tg = bool(setting.get("enabled", TELEGRAM_ENABLED_DEFAULT)) and bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)
+    return run_auto_scan(load_coins(), get_json, set_json, send_message, tg)
+
+@app.post("/api/auto-scan")
+async def auto_scan_post(secret: str = Query(""), x_scan_secret: str = Header("", alias="X-Scan-Secret")):
+    return _auto_scan(secret, x_scan_secret)
+
+@app.get("/api/auto-scan")
+async def auto_scan_get(secret: str = Query(""), x_scan_secret: str = Header("", alias="X-Scan-Secret")):
+    return _auto_scan(secret, x_scan_secret)
+
+@app.get("/api/auto-scan/status")
+async def auto_scan_status():
+    s = _load(AUTO_STATE_KEY, {}) or {}
+    now = time.time()
+    active = sorted(((k, v) for k, v in (s.get("active") or {}).items()), key=lambda kv: -kv[1].get("since", 0))
+    return {"jobs": [f"{a}:{b}" for a, b in parse_jobs()],
+            "last_run_seconds_ago": round(now - s["last_run"]) if s.get("last_run") else None,
+            "last_full_sweep_seconds_ago": round(now - s["last_sweep_done"]) if s.get("last_sweep_done") else None,
+            "calls": s.get("calls", 0), "next_coin_index": s.get("cursor", 0),
+            "active_signals": [{"signal": k.replace("|", " "), "since": v.get("since"), "entry": v.get("entry")} for k, v in active]}

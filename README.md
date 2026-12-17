@@ -123,3 +123,12 @@ Telegram alerts for KDRX V2 include the full plan.
 Backtest (this code run on historical KDRX signals, Sep–Dec 2026): 325 trades, 64% win rate,
 profit factor 1.69 (older trades 1.89, newer 1.50). Tested on 15m, 1h and 4h only.
 Scanner only — never places orders.
+
+
+## Always-on Auto Scan (server side)
+
+`/api/auto-scan` scans the next batch of coins (default 60) for every job in
+`AUTO_SCAN_JOBS` (default `KDRX_V2:1h,KDRX_V2:4h`) and sends a Telegram alert only
+when a coin newly reaches a signal. Call it every 2 minutes from an external timer
+(e.g. cron-job.org) with header `X-Scan-Secret: <SCAN_SECRET>` or `?secret=<SCAN_SECRET>`.
+Check it at `/api/auto-scan/status`. The website's Telegram ON/OFF switch also applies.
