@@ -55,3 +55,54 @@ def test_kdrx_v1_returns_five_conditions_and_equal_weight_score():
     assert r["match_count"] == sum(c["state"] == "PASS" for c in r["conditions"])
     assert 0 <= r["score"] <= 100
     assert r["complete_evaluation"] is True
+
+
+# ---- KDRX V2 (separate strategy) ----
+from kdrx_v2 import kdrx_v2, build_trade_plan, higher_timeframe
+from strategy_engine import STRATEGIES, scan_symbol
+
+
+def test_kdrx_v1_is_still_registered_and_v2_is_separate():
+    assert "KDRX_V1" in STRATEGIES and "KDRX_V2" in STRATEGIES
+
+
+def test_kdrx_v2_signal_and_trade_plan_in_calm_uptrend():
+    closes = [100 * (1.0004 ** i) for i in range(300)]          # gentle uptrend, low volatility
+    htf = [100 * (1.001 ** i) + 0.3 * math.sin(i) for i in range(200)]
+    r = kdrx_v2("TESTUSDT", "1h", candles_from_closes(closes), candles_from_closes(htf))
+    assert r["setup_type"] == "KDRX_V2" and len(r["conditions"]) == 5
+    assert r["match_count"] == sum(c["state"] == "PASS" for c in r["conditions"])
+    p = r["trade_plan"]
+    assert p["stop"] < p["entry"] < p["tp1"] <= p["tp2"] < p["tp3"]
+    assert p["stop_pct"] >= 2.5
+    assert abs((p["tp3"] - p["entry"]) - 3 * (p["entry"] - p["stop"])) < 1e-6
+
+
+def test_kdrx_v2_without_htf_data_is_never_a_signal():
+    closes = [100 * (1.0004 ** i) for i in range(300)]
+    r = kdrx_v2("TESTUSDT", "1h", candles_from_closes(closes), None)
+    assert r["signal"] is False and r["complete_evaluation"] is False
+
+
+def test_kdrx_v2_downtrend_fails_trend_conditions():
+    closes = [100 * (0.999 ** i) for i in range(300)]
+    r = kdrx_v2("TESTUSDT", "1h", candles_from_closes(closes), candles_from_closes(closes[:200]))
+    states = {c["name"]: c["state"] for c in r["conditions"]}
+    assert states["htf_above_ema50"] == "MISS" and r["signal"] is False
+
+
+def test_kdrx_v2_stop_floor_and_position_size():
+    p = build_trade_plan("1h", 100.0, 0.5, 103.0, 4.0)           # strong trend -> buy now
+    assert p["entry_type"] == "BUY NOW" and p["entry"] == 100.0
+    assert abs(p["stop"] - 97.5) < 1e-9                         # 1.7*ATR=0.85 < 2.5% floor
+    assert p["tp1"] == 103.0 and abs(p["position_pct_of_account"] - 40.0) < 1e-6
+    w = build_trade_plan("1h", 100.0, 0.5, None, 1.0)            # weak trend -> limit dip
+    assert w["entry_type"].startswith("LIMIT") and abs(w["entry"] - 99.75) < 1e-9
+
+
+def test_scan_symbol_routes_htf_candles_to_v2_only():
+    closes = [100 + 0.02*i + 2*math.sin(i/5) for i in range(300)]
+    c = candles_from_closes(closes)
+    out = scan_symbol("TESTUSDT", "1h", c, "KDRX_V2", None, c[:200])
+    assert len(out) == 1 and out[0]["setup_type"] == "KDRX_V2" and out[0]["available_conditions"] == 5
+    assert higher_timeframe("15m") == "1h" and higher_timeframe("4h") == "1d"

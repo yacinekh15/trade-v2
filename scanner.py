@@ -1,6 +1,7 @@
 """Scan orchestration shared by all five independent strategy scanners."""
 from binance_data import get_klines_batch, liquidity_filter
 from strategy_engine import scan_symbol, STRATEGIES
+from kdrx_v2 import higher_timeframe
 
 
 GENERIC_STRATEGIES = [
@@ -10,6 +11,7 @@ GENERIC_STRATEGIES = [
     "KIJUN_SSL",
     "TWO_GREEN",
     "KDRX_V1",
+    "KDRX_V2",
 ]
 
 
@@ -41,12 +43,19 @@ def run_scan(symbols, timeframe, strategy="ALL", candle_lookback=280, minimum_li
         trend_candles, trend_failed = get_klines_batch(passed, interval="15m", limit=candle_lookback)
         failed.extend((s, f"15m: {reason}") for s, reason in trend_failed)
 
+    # KDRX V2 only: closed candles of the next timeframe up (15m->1h, 1h->4h, 4h->1d ...).
+    htf_candles = {}
+    if "KDRX_V2" in strategies and higher_timeframe(timeframe):
+        htf_tf = higher_timeframe(timeframe)
+        htf_candles, htf_failed = get_klines_batch(passed, interval=htf_tf, limit=200, min_candles=60)
+        failed.extend((s, f"{htf_tf} (KDRX V2 trend): {reason}") for s, reason in htf_failed)
+
     results = []
     for key in strategies:
         exec_tf = "5m" if key == "VWAP_RSI_15M_EMA200" else timeframe
         candles = candle_sets.get(exec_tf, {})
         for symbol, data in candles.items():
-            results.extend(scan_symbol(symbol, exec_tf, data, key, trend_candles.get(symbol)))
+            results.extend(scan_symbol(symbol, exec_tf, data, key, trend_candles.get(symbol), htf_candles.get(symbol)))
 
     signals = [r for r in results if r.get("signal")]
     if strategy == "TWO_GREEN":
@@ -59,7 +68,7 @@ def run_scan(symbols, timeframe, strategy="ALL", candle_lookback=280, minimum_li
             except Exception: ts = 0
             return (0 if ts else 1, -ts, r.get("symbol", ""))
         results.sort(key=_tg_key)
-    elif strategy == "KDRX_V1":
+    elif strategy in ("KDRX_V1", "KDRX_V2"):
         results.sort(key=lambda r: (-int(r.get("match_count", 0)), -int(r.get("signal_time") or 0), r.get("symbol", "")))
     else:
         results.sort(key=lambda r: (not r.get("signal"), -r.get("score", 0), r.get("symbol", ""), r.get("setup_type", "")))

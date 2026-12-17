@@ -32,6 +32,13 @@ def alert_signals(results,timeframe,enabled=True):
         text=(f"TRADE-HHJ scanner alert\n{r['symbol']} | {timeframe}\nSetup: {r['setup_type']}\n"
               f"Context score: {r.get('score',0)}/100\nReference: {r.get('entry_reference') or r.get('price')}\n"
               f"Why: {'; '.join(r.get('reasons',[])[:5])}\n\nScanner only — manually verify the chart.")
+        plan=r.get("trade_plan") if r.get("setup_type")=="KDRX_V2" else None
+        if plan:
+            text=(f"KDRX V2 • TREND PULLBACK\n{r['symbol']} | {timeframe} (trend: {r.get('higher_timeframe')})\n"
+                  f"{plan['entry_type']}: {plan['entry']}\nStop: {plan['stop']} (-{plan['stop_pct']}%)\n"
+                  f"TP1: {plan['tp1']}  TP2: {plan['tp2']}  TP3: {plan['tp3']}\n"
+                  f"Size: {plan['position_pct_of_account']}% of account (risk {plan['risk_pct_of_account']}%)\n"
+                  f"Time stop: {plan['time_stop_hours']}h\n{plan['management']}\n\nScanner only — manually verify the chart.")
         if send_message(text):state[key]=now;changed=True;sent+=1
     if changed:set_json(STATE_KEY,state)
     return {"sent":sent,"skipped":skipped,"configured":True,"enabled":True}

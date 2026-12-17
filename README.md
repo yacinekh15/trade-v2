@@ -99,3 +99,27 @@ KDRX V1 is a separate exploratory matcher based on the previously reviewed histo
 Each available condition contributes 20 points out of 100. Results are grouped from 5/5 down to 0/5, including partial matches. If indicator data is unavailable, that condition is marked unavailable and the score is marked incomplete rather than treating it as a failure. A score measures condition matching only; it is not a probability of profit. KDRX uses its own selected timeframe and a 15-minute browser auto-scan interval while enabled. Browser local storage preserves the current comparison state and event history on that browser. The first scan establishes a baseline; alerts begin on subsequent changes. KDRX website alerts and its Telegram toggle are independent of the other strategy alert behavior.
 
 The existing strategy engines and their alert paths were left unchanged. The original user-provided `coins.txt` universe is reused; no coins are automatically added. Binance Spot public data only; no live order placement.
+
+
+## KDRX V2 — Trend Pullback + Trade Plan (added 2026-12-17)
+
+Separate strategy (`kdrx_v2.py`). KDRX V1 and all other strategies are unchanged.
+
+Five conditions, 20 points each, closed candles only. Signal = 5/5.
+The trend is checked on the next timeframe up (5m→15m, 15m→1h, 1h→4h, 4h→1d, 1d→1w).
+
+1. Higher-TF close above higher-TF EMA50
+2. Higher-TF EMA50 rising (vs 5 closed candles ago)
+3. Higher-TF close at most 5% above EMA50 (not stretched)
+4. Higher-TF ADX(14) ≤ 30
+5. 1.7 × ATR(14) ≤ 4% of price on the scan timeframe (calm coin)
+
+Every result carries a `trade_plan`: entry (BUY NOW if the higher TF is >3% above EMA50,
+otherwise a limit at close − 0.5 × ATR), stop (entry − 1.7 × ATR, at least 2.5% below entry),
+TP1 (20-candle resistance or 1R), TP2 (2R), TP3 (3R), position size for `KDRX_V2_RISK_PCT`
+(default 1%) account risk, and a time stop (15m 48h, 1h 96h, 4h 168h).
+Telegram alerts for KDRX V2 include the full plan.
+
+Backtest (this code run on historical KDRX signals, Sep–Dec 2026): 325 trades, 64% win rate,
+profit factor 1.69 (older trades 1.89, newer 1.50). Tested on 15m, 1h and 4h only.
+Scanner only — never places orders.

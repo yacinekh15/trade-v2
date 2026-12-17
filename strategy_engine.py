@@ -16,6 +16,7 @@ from indicators_engine import (
     compute_two_green_transition,
 )
 from kdrx_context import build_kdrx_context
+from kdrx_v2 import kdrx_v2
 from config import (
     DIVERGENCE_MAX_SPACING, DIVERGENCE_MIN_RSI_DELTA, DIVERGENCE_MIN_SPACING,
     DIVERGENCE_P1_RSI_MAX, DIVERGENCE_USE_P1_RSI_FILTER, EMA_EQUAL_TOLERANCE_PCT,
@@ -29,6 +30,7 @@ STRATEGIES = {
     "KIJUN_SSL": "Kijun-sen + SSL Channel",
     "TWO_GREEN": "Two Indicators — Both Green",
     "KDRX_V1": "KDRX V1 — Pullback Match",
+    "KDRX_V2": "KDRX V2 — Trend Pullback + Trade Plan",
 }
 
 
@@ -394,7 +396,7 @@ def kdrx_v1(symbol, timeframe, candles):
             "reasons": [f"{label}: {state}" for (name, passed, label, detail), state in zip(specs, [c["state"] for c in conditions])],
         })
 
-def scan_symbol(symbol,timeframe,candles,strategy="ALL",trend_candles=None):
+def scan_symbol(symbol,timeframe,candles,strategy="ALL",trend_candles=None,htf_candles=None):
     funcs={
         "EMA200_CROSS":ema200_cross,
         "RSI_DIVERGENCE":rsi_divergence,
@@ -403,12 +405,14 @@ def scan_symbol(symbol,timeframe,candles,strategy="ALL",trend_candles=None):
         "KIJUN_SSL":kijun_ssl,
         "TWO_GREEN":two_green,
         "KDRX_V1":kdrx_v1,
+        "KDRX_V2":kdrx_v2,
     }
     keys=list(funcs) if strategy=="ALL" else [strategy]
     out=[]
     for key in keys:
         try:
             if key=="VWAP_RSI_15M_EMA200": r=funcs[key](symbol,timeframe,candles,trend_candles)
+            elif key=="KDRX_V2": r=funcs[key](symbol,timeframe,candles,htf_candles)
             else: r=funcs[key](symbol,timeframe,candles)
             if r: out.append(r)
         except Exception as e:

@@ -64,7 +64,7 @@ def get_klines(symbol, interval="1h", limit=280):
     return out
 
 
-def get_klines_batch(symbols, interval="1h", limit=280, max_workers=8):
+def get_klines_batch(symbols, interval="1h", limit=280, max_workers=8, min_candles=220):
     results, failed = {}, []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = {pool.submit(get_klines, s, interval, limit): s for s in symbols}
@@ -72,8 +72,8 @@ def get_klines_batch(symbols, interval="1h", limit=280, max_workers=8):
             s = futures[future]
             try:
                 candles = future.result()
-                if len(candles) < 220:
-                    raise RuntimeError(f"Only {len(candles)} closed candles returned; need at least 220")
+                if len(candles) < min_candles:
+                    raise RuntimeError(f"Only {len(candles)} closed candles returned; need at least {min_candles}")
                 results[s] = candles
             except Exception as e:
                 failed.append((s, str(e)))

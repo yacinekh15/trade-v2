@@ -371,3 +371,41 @@ def compute_two_green_transition(candles, max_length=50, accel_multiplier=5.0, m
             "trend_speed": trend_speed[i],
         })
     return {"states": states, "latest_transition_index": latest_transition_index}
+
+
+def compute_adx_series(candles, period=14):
+    """Wilder ADX (TradingView ta.dmi style). Added for KDRX V2; not used by other strategies."""
+    n = len(candles)
+    out = [None] * n
+    if n <= 2 * period:
+        return out
+    tr, pdm, ndm = [0.0] * n, [0.0] * n, [0.0] * n
+    for i in range(1, n):
+        c, p = candles[i], candles[i - 1]
+        up, dn = c["high"] - p["high"], p["low"] - c["low"]
+        pdm[i] = up if up > dn and up > 0 else 0.0
+        ndm[i] = dn if dn > up and dn > 0 else 0.0
+        tr[i] = max(c["high"] - c["low"], abs(c["high"] - p["close"]), abs(c["low"] - p["close"]))
+    s_tr, s_p, s_n = sum(tr[1:period + 1]), sum(pdm[1:period + 1]), sum(ndm[1:period + 1])
+    dx = [None] * n
+    for i in range(period, n):
+        if i > period:
+            s_tr = s_tr - s_tr / period + tr[i]
+            s_p = s_p - s_p / period + pdm[i]
+            s_n = s_n - s_n / period + ndm[i]
+        if s_tr == 0:
+            continue
+        pdi, ndi = 100 * s_p / s_tr, 100 * s_n / s_tr
+        dx[i] = 0.0 if pdi + ndi == 0 else 100 * abs(pdi - ndi) / (pdi + ndi)
+    first = 2 * period - 1
+    window = [d for d in dx[period:first + 1] if d is not None]
+    if len(window) < period:
+        return out
+    adx = sum(window) / period
+    out[first] = adx
+    for i in range(first + 1, n):
+        if dx[i] is None:
+            continue
+        adx = (adx * (period - 1) + dx[i]) / period
+        out[i] = adx
+    return out
