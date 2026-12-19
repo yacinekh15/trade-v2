@@ -199,7 +199,7 @@ async def auto_scan_status():
             "timer_last_call_seconds_ago": ago("last_ping"),
             "last_scan_seconds_ago": ago("last_run"),
             "last_full_sweep_seconds_ago": ago("last_sweep_done"),
-            "calls": s.get("calls", 0), "next_coin_index": s.get("cursor", 0),
+            "calls": s.get("calls", 0), "next_coin_index": s.get("cursor", 0), "eligible_coins": s.get("eligible_coins"),
             "last_report": s.get("last_report", []),
             "active_signals": [{"strategy": k.split("|")[0], "timeframe": k.split("|")[1], "symbol": k.split("|")[2],
                                 "since": v.get("since"), "price": v.get("price") or v.get("entry")} for k, v in active]}

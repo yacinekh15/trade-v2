@@ -15,6 +15,7 @@ import time
 
 from config import CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT, TIMEFRAMES
 from scanner import run_scan
+from binance_data import liquidity_filter
 from strategy_engine import STRATEGIES
 
 STATE_KEY = "autoscan:state:v1"
@@ -72,7 +73,8 @@ def format_alert(r, timeframe):
             f"Why: {'; '.join(r.get('reasons', [])[:5])}\n\nScanner only — manually verify the chart.")
 
 
-def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None):
+def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None,
+                  liquidity=liquidity_filter):
     now = time.time() if now is None else now
     settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
@@ -90,17 +92,27 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     send_tg = settings["telegram"] and telegram_configured
     wanted = {f"{s}|{t}" for s, t in jobs}
     active = {k: v for k, v in (state.get("active") or {}).items() if k.rsplit("|", 1)[0] in wanted}
+    # Liquidity first (one Binance call), then scan only the eligible coins.
+    # Usually all eligible coins fit in one call, so every timer call checks every coin.
+    eligible, _low, liq_error = liquidity(coins, LIQUIDITY_MIN_USDT)
+    universe = eligible if eligible else ([] if not liq_error else list(coins))
+    eligible_set = set(universe)
+    active = {k: v for k, v in active.items() if k.rsplit("|", 1)[1] in eligible_set}
+    if not universe:
+        state.update({"active": active, "eligible_coins": 0, "last_run": now})
+        set_json(STATE_KEY, state)
+        return {"ok": True, "enabled": True, "message": "No coin passed the liquidity filter.", "active_signals": len(active)}
     size = batch_size(jobs)
-    cursor = int(state.get("cursor", 0)) % len(coins)
-    batch = coins[cursor:cursor + size]
+    cursor = int(state.get("cursor", 0)) % len(universe)
+    batch = universe[cursor:cursor + size]
     next_cursor = cursor + len(batch)
-    sweep_done = next_cursor >= len(coins)
+    sweep_done = next_cursor >= len(universe)
 
     report, new_signals, sent, failed_tg = [], [], 0, 0
     for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
         strategies = [s for s, t in jobs if t == tf]
         try:
-            payload = scan(batch, tf, strategies, CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT)
+            payload = scan(batch, tf, strategies, CANDLE_LOOKBACK, 0)   # already liquidity-filtered
         except Exception as e:                   # one bad timeframe must not stop the others
             report.append({"timeframe": tf, "strategies": strategies, "error": str(e)[:200]})
             continue
@@ -137,10 +149,12 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         "last_run": now,
         "last_sweep_done": now if sweep_done else state.get("last_sweep_done"),
         "calls": int(state.get("calls", 0)) + 1,
+        "eligible_coins": len(universe),
         "last_report": report,
     })
     set_json(STATE_KEY, state)
-    return {"ok": True, "enabled": True, "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(coins)}",
+    return {"ok": True, "enabled": True, "eligible_coins": len(universe), "total_coins": len(coins),
+            "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(universe)} eligible",
             "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
             "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,
             "active_signals": len(active)}

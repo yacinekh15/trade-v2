@@ -121,6 +121,10 @@ def _fake_scan_factory(signal_symbols, calls=None):
     return fake
 
 
+def _all_liquid(coins, minimum=0):
+    return list(coins), [], None
+
+
 def _store(settings):
     store = {SETTINGS_KEY: settings}
     return store, (lambda k, d=None: store.get(k, d)), (lambda k, v: store.__setitem__(k, v))
@@ -129,7 +133,7 @@ def _store(settings):
 def test_auto_scan_off_does_nothing():
     store, get, put = _store({"enabled": False, "jobs": ["KDRX_V2:1h"]})
     sent = []
-    r = run_auto_scan(["AUSDT"], get, put, sent.append, True, _fake_scan_factory({"AUSDT"}))
+    r = run_auto_scan(["AUSDT"], get, put, sent.append, True, _fake_scan_factory({"AUSDT"}), liquidity=_all_liquid)
     assert r["enabled"] is False and sent == [] and store[STATE_KEY]["last_ping"]
 
 
@@ -138,14 +142,14 @@ def test_auto_scan_groups_by_timeframe_and_alerts_once_per_new_signal():
     coins = [f"C{i}USDT" for i in range(30)]
     sent, calls = [], []
     send = lambda m: sent.append(m) or True
-    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls))
+    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls), liquidity=_all_liquid)
     assert sorted(c[0] for c in calls) == ["1h", "4h"]                    # one scan per timeframe
     assert set(calls[0][1]) == {"KDRX_V2", "KDRX_V1"} and r1["sweep_done"] is True
     assert len(sent) == 3 and len(r1["new_signals"]) == 3                 # C1 on each of the 3 jobs
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}))
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid)
     assert len(sent) == 3                                                 # still active -> no repeat
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()))
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}))
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()), liquidity=_all_liquid)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid)
     assert len(sent) == 6                                                 # ended, then new again
 
 
@@ -153,7 +157,7 @@ def test_auto_scan_telegram_switch_and_batches():
     store, get, put = _store({"enabled": True, "telegram": False, "jobs": ["KDRX_V2:1h"]})
     sent = []
     coins = [f"C{i}USDT" for i in range(130)]
-    r = run_auto_scan(coins, get, put, sent.append, True, _fake_scan_factory({"C1USDT"}))
+    r = run_auto_scan(coins, get, put, sent.append, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid)
     assert sent == [] and r["new_signals"] and r["batch"].startswith("1-60") and r["sweep_done"] is False
 
 
@@ -162,3 +166,12 @@ def test_auto_scan_job_parsing_and_batch_size():
         [("KDRX_V2", "1h"), ("VWAP_RSI_15M_EMA200", "5m")]
     assert batch_size([("KDRX_V2", "1h"), ("KDRX_V2", "4h")]) == 60
     assert batch_size([(s, "1h") for s in ("KDRX_V2", "EMA200_CROSS")] + [("KDRX_V1", t) for t in ("5m", "15m", "4h", "1d")]) == 40
+
+
+def test_auto_scan_only_scans_liquid_coins_all_in_one_call():
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["KDRX_V2:1h", "KDRX_V2:4h"]})
+    coins = [f"C{i}USDT" for i in range(242)]
+    liquid = lambda cs, m=0: ([c for c in cs if int(c[1:-4]) % 10 == 0], [], None)   # 25 liquid coins
+    calls = []
+    r = run_auto_scan(coins, get, put, lambda m: True, True, _fake_scan_factory(set(), calls), liquidity=liquid)
+    assert r["eligible_coins"] == 25 and r["sweep_done"] is True and all(c[2] == 25 for c in calls)
