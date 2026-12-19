@@ -125,10 +125,12 @@ profit factor 1.69 (older trades 1.89, newer 1.50). Tested on 15m, 1h and 4h onl
 Scanner only — never places orders.
 
 
-## Always-on Auto Scan (server side)
+## Server Auto Scan (alerts with the browser closed)
 
-`/api/auto-scan` scans the next batch of coins (default 60) for every job in
-`AUTO_SCAN_JOBS` (default `KDRX_V2:1h,KDRX_V2:4h`) and sends a Telegram alert only
-when a coin newly reaches a signal. Call it every 2 minutes from an external timer
-(e.g. cron-job.org) with header `X-Scan-Secret: <SCAN_SECRET>` or `?secret=<SCAN_SECRET>`.
-Check it at `/api/auto-scan/status`. The website's Telegram ON/OFF switch also applies.
+Controlled from the website's **Server Auto Scan** panel: ON/OFF switch, Telegram on/off,
+and a grid to tick any strategy × timeframe. Settings are saved in Upstash.
+
+An external timer must call `/api/auto-scan` every 2 minutes (e.g. a free cron-job.org job;
+add `?secret=<SCAN_SECRET>` if you set one). Each call scans the next batch of coins for all
+selected jobs (fewer coins per call when more is selected) and sends a Telegram alert only
+when a coin newly becomes a signal. Status: `/api/auto-scan/status`.

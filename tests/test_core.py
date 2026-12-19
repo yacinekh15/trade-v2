@@ -108,38 +108,57 @@ def test_scan_symbol_routes_htf_candles_to_v2_only():
     assert higher_timeframe("15m") == "1h" and higher_timeframe("4h") == "1d"
 
 
-# ---- Server-side auto scan ----
-from auto_scan import run_auto_scan, parse_jobs
+# ---- Server auto scan (settings from the website) ----
+from auto_scan import run_auto_scan, parse_jobs, batch_size, SETTINGS_KEY, STATE_KEY
 
 
-def _fake_scan_factory(signal_symbols):
-    def fake(batch, tf, strategy, *a):
-        res = [{"symbol": s, "setup_type": strategy, "signal": s in signal_symbols, "score": 100,
-                "entry_reference": 1.0, "reasons": [], "trade_plan": None} for s in batch]
+def _fake_scan_factory(signal_symbols, calls=None):
+    def fake(batch, tf, strategies, *a):
+        if calls is not None: calls.append((tf, tuple(strategies), len(batch)))
+        res = [{"symbol": s, "setup_type": st, "signal": s in signal_symbols, "score": 100,
+                "entry_reference": 1.0, "reasons": [], "trade_plan": None} for st in strategies for s in batch]
         return {"results": res, "signals": [r for r in res if r["signal"]], "failed": [], "skipped": []}
     return fake
 
 
-def test_auto_scan_rotates_batches_and_alerts_only_on_new_signals():
-    store, sent = {}, []
-    get = lambda k, d=None: store.get(k, d)
-    def put(k, v): store[k] = v
+def _store(settings):
+    store = {SETTINGS_KEY: settings}
+    return store, (lambda k, d=None: store.get(k, d)), (lambda k, v: store.__setitem__(k, v))
+
+
+def test_auto_scan_off_does_nothing():
+    store, get, put = _store({"enabled": False, "jobs": ["KDRX_V2:1h"]})
+    sent = []
+    r = run_auto_scan(["AUSDT"], get, put, sent.append, True, _fake_scan_factory({"AUSDT"}))
+    assert r["enabled"] is False and sent == [] and store[STATE_KEY]["last_ping"]
+
+
+def test_auto_scan_groups_by_timeframe_and_alerts_once_per_new_signal():
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["KDRX_V2:1h", "KDRX_V1:1h", "TWO_GREEN:4h"]})
+    coins = [f"C{i}USDT" for i in range(30)]
+    sent, calls = [], []
+    send = lambda m: sent.append(m) or True
+    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls))
+    assert sorted(c[0] for c in calls) == ["1h", "4h"]                    # one scan per timeframe
+    assert set(calls[0][1]) == {"KDRX_V2", "KDRX_V1"} and r1["sweep_done"] is True
+    assert len(sent) == 3 and len(r1["new_signals"]) == 3                 # C1 on each of the 3 jobs
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}))
+    assert len(sent) == 3                                                 # still active -> no repeat
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()))
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}))
+    assert len(sent) == 6                                                 # ended, then new again
+
+
+def test_auto_scan_telegram_switch_and_batches():
+    store, get, put = _store({"enabled": True, "telegram": False, "jobs": ["KDRX_V2:1h"]})
+    sent = []
     coins = [f"C{i}USDT" for i in range(130)]
-    jobs = [("KDRX_V2", "1h")]
-    scan = _fake_scan_factory({"C1USDT"})
-    r1 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
-    assert r1["batch"].startswith("1-60") and r1["new_signals"] == ["C1USDT KDRX_V2 1h"] and len(sent) == 1
-    run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
-    r3 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
-    assert r3["sweep_done"] is True
-    r4 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
-    assert r4["batch"].startswith("1-60") and r4["new_signals"] == [] and len(sent) == 1   # still active -> no repeat
-    store["autoscan:state:v1"]["cursor"] = 0
-    run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, _fake_scan_factory(set()))
-    store["autoscan:state:v1"]["cursor"] = 0
-    r6 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, jobs, scan)
-    assert r6["new_signals"] == ["C1USDT KDRX_V2 1h"] and len(sent) == 2                  # ended, then new again
+    r = run_auto_scan(coins, get, put, sent.append, True, _fake_scan_factory({"C1USDT"}))
+    assert sent == [] and r["new_signals"] and r["batch"].startswith("1-60") and r["sweep_done"] is False
 
 
-def test_auto_scan_job_parsing_ignores_bad_entries():
-    assert parse_jobs("KDRX_V2:1h, KDRX_V2:4h, NOPE:1h, KDRX_V2:3h") == [("KDRX_V2", "1h"), ("KDRX_V2", "4h")]
+def test_auto_scan_job_parsing_and_batch_size():
+    assert parse_jobs(["KDRX_V2:1h", "KDRX_V2:1h", "NOPE:1h", "KDRX_V2:3h", "VWAP_RSI_15M_EMA200:4h"]) == \
+        [("KDRX_V2", "1h"), ("VWAP_RSI_15M_EMA200", "5m")]
+    assert batch_size([("KDRX_V2", "1h"), ("KDRX_V2", "4h")]) == 60
+    assert batch_size([(s, "1h") for s in ("KDRX_V2", "EMA200_CROSS")] + [("KDRX_V1", t) for t in ("5m", "15m", "4h", "1d")]) == 40

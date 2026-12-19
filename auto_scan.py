@@ -1,17 +1,16 @@
-"""Server-side Auto Scan: keeps the scanner running when no browser is open.
+"""Server Auto Scan: runs on the server, so alerts arrive with the browser closed.
 
-An external timer (cron-job.org, every 2 minutes) calls /api/auto-scan.
-Each call scans the next batch of coins for every job in AUTO_SCAN_JOBS,
+You control it from the website ("Server Auto Scan" panel):
+  * ON / OFF switch
+  * which strategies and timeframes to scan (any combination)
+  * Telegram alerts on / off
+Settings are saved in Upstash (key settings:autoscan:v1).
+
+An external timer (e.g. cron-job.org, every 2 minutes) calls /api/auto-scan.
+Each call scans the next batch of coins for every selected strategy/timeframe,
 so the whole coin list is covered every few calls. A Telegram alert is sent
-only when a coin NEWLY reaches a signal (not again while it stays a signal).
-
-Env settings (all optional):
-  AUTO_SCAN_JOBS   default "KDRX_V2:1h,KDRX_V2:4h"   (STRATEGY:timeframe, comma separated)
-  AUTO_SCAN_BATCH  default 60                         (coins per call)
-
-Uses 3 Upstash commands per call (settings, state get, state set).
+only when a coin NEWLY becomes a signal (not again while it stays a signal).
 """
-import os
 import time
 
 from config import CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT, TIMEFRAMES
@@ -19,19 +18,43 @@ from scanner import run_scan
 from strategy_engine import STRATEGIES
 
 STATE_KEY = "autoscan:state:v1"
-BATCH = max(5, int(os.environ.get("AUTO_SCAN_BATCH", "60")))
+SETTINGS_KEY = "settings:autoscan:v1"
+MAX_JOBS = 16
+REQUEST_BUDGET = 240          # Binance candle requests per call (keeps each call well under Vercel's 60 s)
+FIXED_TF = {"VWAP_RSI_15M_EMA200": "5m"}   # this strategy always runs on 5m
+DEFAULT_SETTINGS = {"enabled": False, "telegram": True, "jobs": ["KDRX_V2:1h", "KDRX_V2:4h"]}
 
 
-def parse_jobs(raw=None):
-    raw = raw if raw is not None else os.environ.get("AUTO_SCAN_JOBS", "KDRX_V2:1h,KDRX_V2:4h")
+def parse_jobs(items):
+    """['KDRX_V2:1h', ...] -> [('KDRX_V2', '1h'), ...]; drops unknown/duplicate entries."""
+    if isinstance(items, str):
+        items = items.split(",")
     jobs = []
-    for part in raw.split(","):
-        if ":" not in part:
+    for part in items or []:
+        if ":" not in str(part):
             continue
-        strategy, tf = (x.strip() for x in part.split(":", 1))
+        strategy, tf = (x.strip() for x in str(part).split(":", 1))
+        tf = FIXED_TF.get(strategy, tf)
         if strategy in STRATEGIES and tf in TIMEFRAMES and (strategy, tf) not in jobs:
             jobs.append((strategy, tf))
-    return jobs
+    return jobs[:MAX_JOBS]
+
+
+def clean_settings(raw):
+    raw = raw or {}
+    jobs = parse_jobs(raw.get("jobs", DEFAULT_SETTINGS["jobs"]))
+    return {"enabled": bool(raw.get("enabled", False)),
+            "telegram": bool(raw.get("telegram", True)),
+            "jobs": [f"{s}:{t}" for s, t in jobs]}
+
+
+def batch_size(jobs):
+    """Fewer coins per call when more candle sets must be downloaded."""
+    sets = 0
+    for tf in {t for _, t in jobs}:
+        strategies = {s for s, t in jobs if t == tf}
+        sets += 1 + ("KDRX_V2" in strategies) + ("VWAP_RSI_15M_EMA200" in strategies)
+    return max(10, min(60, REQUEST_BUDGET // max(1, sets)))
 
 
 def format_alert(r, timeframe):
@@ -42,64 +65,82 @@ def format_alert(r, timeframe):
                 f"TP1: {plan['tp1']}  TP2: {plan['tp2']}  TP3: {plan['tp3']}\n"
                 f"Size: {plan['position_pct_of_account']}% of account (risk {plan['risk_pct_of_account']}%)\n"
                 f"Time stop: {plan['time_stop_hours']}h\n{plan['management']}\n\nScanner only — manually verify the chart.")
-    return (f"TRADE-HHJ auto scan • NEW SIGNAL\n{r['symbol']} | {timeframe}\nSetup: {r['setup_type']}\n"
-            f"Score: {r.get('score', 0)}/100\nReference: {r.get('entry_reference') or r.get('price')}\n"
+    label = STRATEGIES.get(r.get("setup_type"), r.get("setup_type"))
+    return (f"TRADE-HHJ auto scan • NEW SIGNAL\n{r['symbol']} | {timeframe}\nStrategy: {label}\n"
+            f"Status: {r.get('status', 'SIGNAL')} • Score: {r.get('score', 0)}/100\n"
+            f"Price: {r.get('entry_reference') or r.get('price')}\n"
             f"Why: {'; '.join(r.get('reasons', [])[:5])}\n\nScanner only — manually verify the chart.")
 
 
-def run_auto_scan(coins, get_json, set_json, send_message, telegram_enabled, jobs=None, scan=run_scan, now=None):
+def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None):
     now = time.time() if now is None else now
-    jobs = parse_jobs() if jobs is None else jobs
-    if not coins or not jobs:
-        return {"ok": False, "reason": "no coins or no valid AUTO_SCAN_JOBS"}
-
+    settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
-    active = state.get("active", {})           # "STRATEGY|tf|SYMBOL" -> {"since": ts, "entry": ...}
+    state["last_ping"] = now
+
+    if not settings["enabled"]:
+        state["active"] = {}                     # start fresh next time it is turned on
+        set_json(STATE_KEY, state)
+        return {"ok": True, "enabled": False, "message": "Server Auto Scan is OFF on the website."}
+    jobs = parse_jobs(settings["jobs"])
+    if not coins or not jobs:
+        set_json(STATE_KEY, state)
+        return {"ok": False, "enabled": True, "message": "No strategy selected."}
+
+    send_tg = settings["telegram"] and telegram_configured
+    wanted = {f"{s}|{t}" for s, t in jobs}
+    active = {k: v for k, v in (state.get("active") or {}).items() if k.rsplit("|", 1)[0] in wanted}
+    size = batch_size(jobs)
     cursor = int(state.get("cursor", 0)) % len(coins)
-    batch = coins[cursor:cursor + BATCH]
+    batch = coins[cursor:cursor + size]
     next_cursor = cursor + len(batch)
     sweep_done = next_cursor >= len(coins)
 
-    report, new_signals, sent, failed = [], [], 0, 0
-    for strategy, tf in jobs:
+    report, new_signals, sent, failed_tg = [], [], 0, 0
+    for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
+        strategies = [s for s, t in jobs if t == tf]
         try:
-            payload = scan(batch, tf, strategy, CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT)
-        except Exception as e:                  # one bad job must not stop the others
-            report.append({"job": f"{strategy}:{tf}", "error": str(e)[:200]})
+            payload = scan(batch, tf, strategies, CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT)
+        except Exception as e:                   # one bad timeframe must not stop the others
+            report.append({"timeframe": tf, "strategies": strategies, "error": str(e)[:200]})
             continue
-        scanned = set()
+        seen_keys = set()
         for r in payload.get("results", []):
-            key = f"{strategy}|{tf}|{r['symbol']}"
-            scanned.add(key)
+            if r.get("setup_type") not in strategies:
+                continue
+            key = f"{r['setup_type']}|{tf}|{r['symbol']}"
+            seen_keys.add(key)
             if r.get("signal"):
                 if key not in active:
-                    active[key] = {"since": now, "entry": r.get("entry_reference"), "score": r.get("score")}
-                    new_signals.append(f"{r['symbol']} {strategy} {tf}")
-                    if telegram_enabled:
+                    active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
+                                   "score": r.get("score")}
+                    new_signals.append(f"{r['symbol']} {r['setup_type']} {tf}")
+                    if send_tg:
                         if send_message(format_alert(r, tf)):
                             sent += 1
                         else:
-                            failed += 1
+                            failed_tg += 1
             else:
                 active.pop(key, None)
-        # coins in the batch that were skipped (low liquidity / data error) are no longer active
-        for sym in batch:
-            key = f"{strategy}|{tf}|{sym}"
-            if key not in scanned:
-                active.pop(key, None)
-        report.append({"job": f"{strategy}:{tf}", "results": len(payload.get("results", [])),
-                       "signals": len(payload.get("signals", [])), "failed": len(payload.get("failed", [])),
-                       "skipped": len(payload.get("skipped", []))})
+        for s in strategies:                     # skipped coins (low liquidity / no data) are not active
+            for sym in batch:
+                k = f"{s}|{tf}|{sym}"
+                if k not in seen_keys:
+                    active.pop(k, None)
+        report.append({"timeframe": tf, "strategies": strategies,
+                       "results": len(payload.get("results", [])), "signals": len(payload.get("signals", [])),
+                       "failed": len(payload.get("failed", [])), "skipped": len(payload.get("skipped", []))})
 
-    state = {
+    state.update({
         "cursor": 0 if sweep_done else next_cursor,
         "active": active,
         "last_run": now,
         "last_sweep_done": now if sweep_done else state.get("last_sweep_done"),
-        "jobs": [f"{s}:{t}" for s, t in jobs],
         "calls": int(state.get("calls", 0)) + 1,
-    }
+        "last_report": report,
+    })
     set_json(STATE_KEY, state)
-    return {"ok": True, "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(coins)}", "sweep_done": sweep_done,
-            "jobs": report, "new_signals": new_signals, "telegram_sent": sent, "telegram_failed": failed,
-            "telegram_enabled": telegram_enabled, "active_signals": len(active)}
+    return {"ok": True, "enabled": True, "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(coins)}",
+            "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
+            "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,
+            "active_signals": len(active)}

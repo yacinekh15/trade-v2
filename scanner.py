@@ -26,7 +26,10 @@ def run_scan(symbols, timeframe, strategy="ALL", candle_lookback=280, minimum_li
         return {"results": [], "signals": [], "failed": [], "skipped": skipped,
                 "liquidity_error": liquidity_error, "scanned_count": len(symbols), "analyzed_count": 0}
 
-    strategies = list(STRATEGIES) if strategy == "ALL" else [strategy]
+    if isinstance(strategy, (list, tuple)):          # several strategies at once (server auto scan)
+        strategies = [s for s in strategy if s in STRATEGIES]
+    else:
+        strategies = list(STRATEGIES) if strategy == "ALL" else [strategy]
     timeframes = set()
     for key in strategies:
         timeframes.add("5m" if key == "VWAP_RSI_15M_EMA200" else timeframe)

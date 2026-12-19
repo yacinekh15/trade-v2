@@ -143,14 +143,28 @@ async def add_paper_trade(trade: PaperTrade):
     return {"ok":True,"trade":row}
 
 
-# ---- Server-side Auto Scan (runs without a browser; called by an external timer) ----
-from auto_scan import run_auto_scan, parse_jobs, STATE_KEY as AUTO_STATE_KEY
+# ---- Server Auto Scan (runs without a browser; called by an external timer) ----
+from auto_scan import run_auto_scan, clean_settings, parse_jobs, STATE_KEY as AUTO_STATE_KEY, SETTINGS_KEY as AUTO_SETTINGS_KEY, DEFAULT_SETTINGS as AUTO_DEFAULTS
+
+
+class AutoScanSettings(BaseModel):
+    enabled: bool
+    telegram: bool = True
+    jobs: list[str] = []
+
+
+def _fresh(key, default):
+    """Read straight from Upstash (settings can be changed by another server instance)."""
+    try:
+        v = get_json(key, default)
+        return default if v is None else v
+    except Exception:
+        return MEM_RESULTS.get(key, default)
+
 
 def _auto_scan(secret, header):
     _auth(secret, header)
-    setting = _load("settings:telegram", {"enabled": TELEGRAM_ENABLED_DEFAULT}) or {}
-    tg = bool(setting.get("enabled", TELEGRAM_ENABLED_DEFAULT)) and bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)
-    return run_auto_scan(load_coins(), get_json, set_json, send_message, tg)
+    return run_auto_scan(load_coins(), _fresh, _save, send_message, bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID))
 
 @app.post("/api/auto-scan")
 async def auto_scan_post(secret: str = Query(""), x_scan_secret: str = Header("", alias="X-Scan-Secret")):
@@ -160,13 +174,32 @@ async def auto_scan_post(secret: str = Query(""), x_scan_secret: str = Header(""
 async def auto_scan_get(secret: str = Query(""), x_scan_secret: str = Header("", alias="X-Scan-Secret")):
     return _auto_scan(secret, x_scan_secret)
 
+@app.get("/api/auto-scan/settings")
+async def auto_scan_get_settings():
+    return {**clean_settings(_fresh(AUTO_SETTINGS_KEY, AUTO_DEFAULTS)),
+            "strategies": STRATEGIES, "timeframes": TIMEFRAMES,
+            "telegram_configured": bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)}
+
+@app.post("/api/auto-scan/settings")
+async def auto_scan_set_settings(body: AutoScanSettings):
+    settings = clean_settings(body.model_dump() if hasattr(body, "model_dump") else body.dict())
+    if body.jobs and not settings["jobs"]:
+        raise HTTPException(400, "No valid strategy/timeframe selected")
+    _save(AUTO_SETTINGS_KEY, settings)
+    return {"ok": True, **settings}
+
 @app.get("/api/auto-scan/status")
 async def auto_scan_status():
-    s = _load(AUTO_STATE_KEY, {}) or {}
+    s = _fresh(AUTO_STATE_KEY, {}) or {}
+    settings = clean_settings(_fresh(AUTO_SETTINGS_KEY, AUTO_DEFAULTS))
     now = time.time()
-    active = sorted(((k, v) for k, v in (s.get("active") or {}).items()), key=lambda kv: -kv[1].get("since", 0))
-    return {"jobs": [f"{a}:{b}" for a, b in parse_jobs()],
-            "last_run_seconds_ago": round(now - s["last_run"]) if s.get("last_run") else None,
-            "last_full_sweep_seconds_ago": round(now - s["last_sweep_done"]) if s.get("last_sweep_done") else None,
+    ago = lambda k: round(now - s[k]) if s.get(k) else None
+    active = sorted((s.get("active") or {}).items(), key=lambda kv: -kv[1].get("since", 0))
+    return {"enabled": settings["enabled"], "jobs": settings["jobs"], "telegram": settings["telegram"],
+            "timer_last_call_seconds_ago": ago("last_ping"),
+            "last_scan_seconds_ago": ago("last_run"),
+            "last_full_sweep_seconds_ago": ago("last_sweep_done"),
             "calls": s.get("calls", 0), "next_coin_index": s.get("cursor", 0),
-            "active_signals": [{"signal": k.replace("|", " "), "since": v.get("since"), "entry": v.get("entry")} for k, v in active]}
+            "last_report": s.get("last_report", []),
+            "active_signals": [{"strategy": k.split("|")[0], "timeframe": k.split("|")[1], "symbol": k.split("|")[2],
+                                "since": v.get("since"), "price": v.get("price") or v.get("entry")} for k, v in active]}
