@@ -17,6 +17,8 @@ from indicators_engine import (
 )
 from kdrx_context import build_kdrx_context
 from kdrx_v2 import kdrx_v2
+from kdrx_v3 import kdrx_v3
+from kdrx_clone import kdrx_clone
 from config import (
     DIVERGENCE_MAX_SPACING, DIVERGENCE_MIN_RSI_DELTA, DIVERGENCE_MIN_SPACING,
     DIVERGENCE_P1_RSI_MAX, DIVERGENCE_USE_P1_RSI_FILTER, EMA_EQUAL_TOLERANCE_PCT,
@@ -31,6 +33,8 @@ STRATEGIES = {
     "TWO_GREEN": "Two Indicators — Both Green",
     "KDRX_V1": "KDRX V1 — Pullback Match",
     "KDRX_V2": "KDRX V2 — Trend Pullback + Trade Plan",
+    "KDRX_V3": "KDRX V3 — ICT Sweep + FVG (paper)",
+    "KDRX_CLONE": "KDRX Clone — his rebuilt rules (paper)",
 }
 
 
@@ -406,13 +410,15 @@ def scan_symbol(symbol,timeframe,candles,strategy="ALL",trend_candles=None,htf_c
         "TWO_GREEN":two_green,
         "KDRX_V1":kdrx_v1,
         "KDRX_V2":kdrx_v2,
+        "KDRX_V3":kdrx_v3,
+        "KDRX_CLONE":kdrx_clone,
     }
     keys=list(funcs) if strategy=="ALL" else [strategy]
     out=[]
     for key in keys:
         try:
             if key=="VWAP_RSI_15M_EMA200": r=funcs[key](symbol,timeframe,candles,trend_candles)
-            elif key=="KDRX_V2": r=funcs[key](symbol,timeframe,candles,htf_candles)
+            elif key in ("KDRX_V2","KDRX_CLONE"): r=funcs[key](symbol,timeframe,candles,htf_candles)
             else: r=funcs[key](symbol,timeframe,candles)
             if r: out.append(r)
         except Exception as e:

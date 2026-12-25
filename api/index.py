@@ -203,3 +203,15 @@ async def auto_scan_status():
             "last_report": s.get("last_report", []),
             "active_signals": [{"strategy": k.split("|")[0], "timeframe": k.split("|")[1], "symbol": k.split("|")[2],
                                 "since": v.get("since"), "price": v.get("price") or v.get("entry")} for k, v in active]}
+
+
+@app.get("/api/tracker")
+async def tracker_results():
+    """Forward-test results of every tracked signal (paper trading on real prices, with fees)."""
+    import tracker as _tr
+    data = _fresh(_tr.KEY, {}) or {}
+    closed = data.get("closed", []); active = data.get("active", [])
+    return {"updated": data.get("updated"), "stats": _tr.stats(closed),
+            "active": sorted(active, key=lambda r: -r.get("created", 0)),
+            "closed": sorted(closed, key=lambda r: -(r.get("closed_at") or 0))[:300],
+            "cancelled": sum(1 for r in closed if r.get("status") == "cancelled")}

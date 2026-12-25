@@ -15,7 +15,9 @@ import time
 
 from config import CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT, TIMEFRAMES
 from scanner import run_scan
-from binance_data import liquidity_filter
+from binance_data import liquidity_filter, get_klines
+import tracker
+TRACK_EVERY_SECONDS = 600
 from strategy_engine import STRATEGIES
 
 STATE_KEY = "autoscan:state:v1"
@@ -54,7 +56,7 @@ def batch_size(jobs):
     sets = 0
     for tf in {t for _, t in jobs}:
         strategies = {s for s, t in jobs if t == tf}
-        sets += 1 + ("KDRX_V2" in strategies) + ("VWAP_RSI_15M_EMA200" in strategies)
+        sets += 1 + ("KDRX_V2" in strategies or "KDRX_CLONE" in strategies) + ("VWAP_RSI_15M_EMA200" in strategies)
     return max(10, min(60, REQUEST_BUDGET // max(1, sets)))
 
 
@@ -74,7 +76,7 @@ def format_alert(r, timeframe):
 
 
 def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None,
-                  liquidity=liquidity_filter):
+                  liquidity=liquidity_filter, fetch_candles=None):
     now = time.time() if now is None else now
     settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
@@ -109,6 +111,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     sweep_done = next_cursor >= len(universe)
 
     report, new_signals, sent, failed_tg = [], [], 0, 0
+    to_track = []
     for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
         strategies = [s for s, t in jobs if t == tf]
         try:
@@ -127,6 +130,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                     active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
                                    "score": r.get("score")}
                     new_signals.append(f"{r['symbol']} {r['setup_type']} {tf}")
+                    if r.get("trade_plan"):
+                        to_track.append((r, tf))
                     if send_tg:
                         if send_message(format_alert(r, tf)):
                             sent += 1
@@ -152,8 +157,16 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         "eligible_coins": len(universe),
         "last_report": report,
     })
+    # forward-test tracker: add new signals that have a trade plan, re-check open ones every 10 min
+    track = None
+    if to_track or now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS:
+        try:
+            track = tracker.update(get_json, set_json, fetch_candles or (lambda s, tf, n: get_klines(s, tf, n)), to_track, now=now)
+            state["last_track"] = now
+        except Exception as e:                   # tracking must never break scanning
+            track = {"error": str(e)[:200]}
     set_json(STATE_KEY, state)
-    return {"ok": True, "enabled": True, "eligible_coins": len(universe), "total_coins": len(coins),
+    return {"ok": True, "enabled": True, "tracker": track, "eligible_coins": len(universe), "total_coins": len(coins),
             "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(universe)} eligible",
             "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
             "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,

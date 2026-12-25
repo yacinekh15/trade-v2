@@ -175,3 +175,97 @@ def test_auto_scan_only_scans_liquid_coins_all_in_one_call():
     calls = []
     r = run_auto_scan(coins, get, put, lambda m: True, True, _fake_scan_factory(set(), calls), liquidity=liquid)
     assert r["eligible_coins"] == 25 and r["sweep_done"] is True and all(c[2] == 25 for c in calls)
+
+
+# ---- KDRX V3 / KDRX Clone / tracker ----
+from kdrx_v3 import kdrx_v3, find_setups, build_plan
+from kdrx_clone import kdrx_clone
+import tracker
+
+
+def _v3_candles():
+    cs = []; p = 100.0
+    for i in range(120):                                  # gentle range with swing lows/highs
+        p = 100 + 2 * math.sin(i / 4)
+        cs.append({"open_time": i, "close_time": i, "open": p - 0.1, "high": p + 0.6, "low": p - 0.6, "close": p})
+    # sweep below recent lows, then a strong move up leaving an FVG and closing above the last swing high
+    seq = [(98.0, 98.4, 96.0, 97.9), (97.9, 99.5, 97.8, 99.4), (99.4, 102.2, 99.3, 102.0), (102.0, 104.5, 101.9, 104.3)]
+    for k, (o, h, l, c) in enumerate(seq):
+        cs.append({"open_time": 120 + k, "close_time": 120 + k, "open": o, "high": h, "low": l, "close": c})
+    return cs
+
+
+def test_kdrx_v3_finds_sweep_mss_fvg_and_plan():
+    cs = _v3_candles()
+    s = find_setups(cs)
+    assert s and s[-1]["i"] == len(cs) - 1
+    r = kdrx_v3("X", "4h", cs)
+    assert r["signal"] is True and r["status"] == "V3 SETUP"
+    p = r["trade_plan"]
+    assert p["stop"] < s[-1]["sweep_low"] < p["entry"] < p["tp1"] and 0.4 <= p["stop_pct"] <= 8
+    assert s[-1]["fvg_bot"] <= p["entry"] <= s[-1]["fvg_top"]
+
+
+def test_kdrx_v3_quiet_market_has_no_setup():
+    cs = _v3_candles()[:120]
+    r = kdrx_v3("X", "4h", cs)
+    assert r["signal"] is False
+
+
+def test_kdrx_clone_returns_decision_and_levels():
+    cs = [{"open_time": i, "close_time": i, "open": 100 * 1.0005 ** i, "high": 100 * 1.0005 ** i * 1.004,
+           "low": 100 * 1.0005 ** i * 0.996, "close": 100 * 1.0005 ** i * 1.001, "volume": 1000} for i in range(300)]
+    htf = [{"open_time": i, "close_time": i, "open": 100 * 1.002 ** i, "high": 100 * 1.002 ** i * 1.01,
+            "low": 100 * 1.002 ** i * 0.99, "close": 100 * 1.002 ** i * 1.004, "volume": 1000} for i in range(200)]
+    r = kdrx_clone("X", "1h", cs, htf)
+    assert r["setup_type"] == "KDRX_CLONE" and r["status"] in ("BUY_NOW", "WAIT_DIP", "AVOID")
+    if r["trade_plan"]:
+        p = r["trade_plan"]; R = p["entry"] - p["stop"]
+        assert 2.5 <= p["stop_pct"] <= 16 and abs(p["tp3"] - p["entry"] - 3 * R) < 1e-9
+
+
+def _c(t, o, h, l, c):
+    return {"open_time": t, "close_time": t + 3_599_999, "open": o, "high": h, "low": l, "close": c}
+
+
+def _rec(kind="limit", exits="single"):
+    r = {"symbol": "X", "setup_type": "KDRX_V3", "signal_time": 3_599_999, "price": 100,
+         "trade_plan": {"entry_type": "LIMIT (FVG midpoint)" if kind == "limit" else "BUY NOW", "entry": 99.0, "stop": 97.0,
+                        "tp1": 103.0, "tp2": 105.0 if exits != "single" else None, "tp3": 107.0 if exits == "kdrx" else None,
+                        "exits": exits, "limit_valid_candles": 3, "time_stop_candles": 10}}
+    return tracker.make_record(r, "1h")
+
+
+def test_tracker_limit_fill_then_target():
+    rec = _rec()
+    cs = [_c(3_600_000 * k, 100, 100.5, 99.5, 100) for k in range(1, 2)] + [_c(3_600_000 * 2, 100, 100.2, 98.8, 99.5), _c(3_600_000 * 3, 99.5, 103.5, 99.4, 103.2)]
+    out = tracker.evaluate(rec, cs)
+    assert out["status"] == "closed" and out["reason"] == "target" and abs(out["ret_pct"] - ((103 / 99 - 1) * 100 - 0.3)) < 1e-3
+
+
+def test_tracker_limit_cancelled_when_not_filled_or_target_first():
+    rec = _rec()
+    out = tracker.evaluate(rec, [_c(3_600_000 * k, 100, 100.5, 99.5, 100) for k in range(1, 5)])
+    assert out["status"] == "cancelled" and out["reason"] == "limit not filled"
+    out = tracker.evaluate(rec, [_c(3_600_000, 100, 103.5, 99.5, 103)])
+    assert out["status"] == "cancelled" and out["reason"] == "target reached before fill"
+
+
+def test_tracker_kdrx_exits_breakeven_after_tp1():
+    rec = _rec(kind="market", exits="kdrx")          # market: fills at next open (100), levels shifted +1
+    cs = [_c(3_600_000, 100, 104.2, 99.9, 104), _c(3_600_000 * 2, 104, 104.1, 99.8, 100)]
+    out = tracker.evaluate(rec, cs)
+    assert out["status"] == "closed" and out["stage"] == 1 and out["reason"] == "TP1 then entry"
+    assert abs(out["ret_pct"] - (0.5 * 4.0 - 0.3)) < 1e-6
+
+
+def test_tracker_update_adds_and_closes():
+    store = {}
+    get = lambda k, d=None: store.get(k, d); put = lambda k, v: store.__setitem__(k, v)
+    r = {"symbol": "X", "setup_type": "KDRX_V3", "signal_time": 3_599_999, "price": 100,
+         "trade_plan": _rec()["id"] and {"entry_type": "LIMIT", "entry": 99.0, "stop": 97.0, "tp1": 103.0, "exits": "single", "limit_valid_candles": 3}}
+    cs = [_c(3_600_000, 100, 100.2, 98.8, 99.5), _c(3_600_000 * 2, 99.5, 103.5, 99.4, 103.2)]
+    res = tracker.update(get, put, lambda s, tf, n: cs, [(r, "1h")], now=3_600_000 * 3 / 1000)
+    assert res["added"] == 1 and res["closed"] == 1
+    st = tracker.stats(store[tracker.KEY]["closed"])
+    assert st[0]["strategy"] == "KDRX_V3" and st[0]["trades"] == 1 and st[0]["win_rate"] == 1.0

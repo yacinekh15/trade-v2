@@ -134,3 +134,18 @@ An external timer must call `/api/auto-scan` every 2 minutes (e.g. a free cron-j
 add `?secret=<SCAN_SECRET>` if you set one). Each call scans the next batch of coins for all
 selected jobs (fewer coins per call when more is selected) and sends a Telegram alert only
 when a coin newly becomes a signal. Status: `/api/auto-scan/status`.
+
+
+## KDRX V3, KDRX Clone and the forward-test tracker (added 2026-12-25)
+
+- **KDRX V3 — ICT Sweep + FVG (paper)** (`kdrx_v3.py`): liquidity sweep below a swing low -> close above the
+  last swing high (structure shift) -> limit order at the fair value gap midpoint; stop under the sweep;
+  target the next swing high. Backtest 78 coins, 4h, with fees: train (Jul 2025-Jun 2026) PF 1.49,
+  untouched test (Jul-Dec 2026) PF 1.08 -> not proven.
+- **KDRX Clone (paper)** (`kdrx_clone.py`): KDRX's rules rebuilt from his record (82% same decisions).
+  Backtest after fees: PF 0.84 (1h) / 0.94 (4h) -> losing; kept for comparison.
+- **Tracker** (`tracker.py`, `/api/tracker`, Results panel): every new signal with a trade plan from the
+  Server Auto Scan is followed on real Binance candles (fill/cancel, stop, targets, time stop, 0.1% fee +
+  0.05% slippage per side). Pass rules: >= 60 closed trades, PF >= 1.3, profitable in every month with
+  >= 15 trades, still profitable without the best 2 coins. Paper only until a strategy passes.
+- Existing strategies are unchanged. Tick KDRX V3 (4h, 1h) and KDRX Clone in Server Auto Scan to track them.

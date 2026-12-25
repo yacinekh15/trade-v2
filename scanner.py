@@ -12,6 +12,8 @@ GENERIC_STRATEGIES = [
     "TWO_GREEN",
     "KDRX_V1",
     "KDRX_V2",
+    "KDRX_V3",
+    "KDRX_CLONE",
 ]
 
 
@@ -48,7 +50,7 @@ def run_scan(symbols, timeframe, strategy="ALL", candle_lookback=280, minimum_li
 
     # KDRX V2 only: closed candles of the next timeframe up (15m->1h, 1h->4h, 4h->1d ...).
     htf_candles = {}
-    if "KDRX_V2" in strategies and higher_timeframe(timeframe):
+    if ("KDRX_V2" in strategies or "KDRX_CLONE" in strategies) and higher_timeframe(timeframe):
         htf_tf = higher_timeframe(timeframe)
         htf_candles, htf_failed = get_klines_batch(passed, interval=htf_tf, limit=200, min_candles=60)
         failed.extend((s, f"{htf_tf} (KDRX V2 trend): {reason}") for s, reason in htf_failed)
