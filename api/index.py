@@ -126,6 +126,38 @@ async def candles(symbol:str,timeframe:str="1h",limit:int=280):
     try:return {"symbol":symbol.upper().strip(),"timeframe":timeframe,"candles":get_klines(symbol.upper().strip(),timeframe,max(220,min(limit,1000)))}
     except Exception as e:raise HTTPException(502,f"Market data error: {e}")
 
+@app.get("/api/explain")
+async def explain(symbol:str, timeframe:str="1h", at:int=0):
+    """Indicators + KDRX Clone checks for one coin at one moment (at = ms; 0 = now). Read-only."""
+    from kdrx_clone import kdrx_clone, HTF_MAP
+    if timeframe not in HTF_MAP:raise HTTPException(400,"invalid timeframe")
+    sym=symbol.upper().strip(); sym=sym if sym.endswith("USDT") else sym+"USDT"
+    end=int(at) or None
+    try:
+        c=get_klines(sym,timeframe,600,end); h=get_klines(sym,HTF_MAP[timeframe],300,end)
+        d=get_klines(sym,"1d",40,end)
+    except Exception as e:raise HTTPException(502,f"Market data error: {e}")
+    if len(c)<210:raise HTTPException(404,"not enough candles")
+    r=kdrx_clone(sym,timeframe,c,h) or {}
+    cl=[x["close"] for x in c]
+    def ema(v,n):
+        a=2/(n+1);e=v[0]
+        for x in v[1:]:e=a*x+(1-a)*e
+        return e
+    g=[max(cl[i]-cl[i-1],0) for i in range(1,len(cl))];l=[max(cl[i-1]-cl[i],0) for i in range(1,len(cl))]
+    ag=sum(g[:14])/14;al=sum(l[:14])/14
+    for i in range(14,len(g)):ag=(ag*13+g[i])/14;al=(al*13+l[i])/14
+    qv=[x.get("quote_volume") or 0 for x in c]
+    return {"symbol":sym,"timeframe":timeframe,"last_closed_candle":c[-1]["close_time"],"price":cl[-1],
+            "status":r.get("status"),"signal":r.get("signal"),"conditions":[{k:x[k] for k in ("text","state","detail")} for x in r.get("conditions",[])],
+            "plan":r.get("trade_plan"),
+            "extra":{"ema20":ema(cl,20),"ema50":ema(cl,50),"ema100":ema(cl,100),"ema200":ema(cl,200),
+                     "rsi14":round(100-100/(1+ag/al),2) if al else 100,"atr14":(r.get("indicators") or {}).get("atr14"),
+                     "volume_last_vs_avg20":round(qv[-1]/(sum(qv[-21:-1])/20),2) if sum(qv[-21:-1]) else None,
+                     "quote_volume_last_24_candles" if timeframe=="1h" else "quote_volume_1d":round(sum(qv[-24:]) if timeframe=="1h" else (d[-1].get("quote_volume") or 0)),
+                     "daily_quote_volume_avg_7d":round(sum((x.get("quote_volume") or 0) for x in d[-7:])/max(1,len(d[-7:])))},
+            "indicators":r.get("indicators")}
+
 @app.get("/api/coins")
 async def coins(): return {"name":"user-provided coin universe","count":len(load_coins()),"coins":load_coins()}
 

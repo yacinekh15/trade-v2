@@ -48,9 +48,12 @@ def liquidity_filter(symbols, minimum=LIQUIDITY_MIN_USDT):
     return passed, skipped, None
 
 
-def get_klines(symbol, interval="1h", limit=280):
-    raw = _get("/api/v3/klines", {"symbol": symbol, "interval": interval, "limit": min(1000, int(limit))})
-    now_ms = int(time.time() * 1000)
+def get_klines(symbol, interval="1h", limit=280, end_time=None):
+    params = {"symbol": symbol, "interval": interval, "limit": min(1000, int(limit))}
+    if end_time:
+        params["endTime"] = int(end_time)          # candles up to this moment (for "explain a past signal")
+    raw = _get("/api/v3/klines", params)
+    now_ms = int(time.time() * 1000) if not end_time else min(int(time.time() * 1000), int(end_time))
     out = []
     for row in raw:
         close_time = int(row[6])
