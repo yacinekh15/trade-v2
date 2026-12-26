@@ -19,6 +19,7 @@ from kdrx_context import build_kdrx_context
 from kdrx_v2 import kdrx_v2
 from kdrx_v3 import kdrx_v3
 from kdrx_clone import kdrx_clone
+from pump_detector import pump_early
 from config import (
     DIVERGENCE_MAX_SPACING, DIVERGENCE_MIN_RSI_DELTA, DIVERGENCE_MIN_SPACING,
     DIVERGENCE_P1_RSI_MAX, DIVERGENCE_USE_P1_RSI_FILTER, EMA_EQUAL_TOLERANCE_PCT,
@@ -35,6 +36,7 @@ STRATEGIES = {
     "KDRX_V2": "KDRX V2 — Trend Pullback + Trade Plan",
     "KDRX_V3": "KDRX V3 — ICT Sweep + FVG (paper)",
     "KDRX_CLONE": "KDRX Clone — his rebuilt rules (paper)",
+    "PUMP_EARLY": "Pump Detector — Early Pump",
 }
 
 
@@ -412,6 +414,7 @@ def scan_symbol(symbol,timeframe,candles,strategy="ALL",trend_candles=None,htf_c
         "KDRX_V2":kdrx_v2,
         "KDRX_V3":kdrx_v3,
         "KDRX_CLONE":kdrx_clone,
+        "PUMP_EARLY":pump_early,
     }
     keys=list(funcs) if strategy=="ALL" else [strategy]
     out=[]

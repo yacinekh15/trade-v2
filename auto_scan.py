@@ -68,6 +68,13 @@ def batch_size(jobs):
 
 
 def format_alert(r, timeframe):
+    pump = r.get("trade_plan") if r.get("setup_type") == "PUMP_EARLY" else None
+    if pump:
+        ind = r.get("indicators", {})
+        return (f"🚀 EARLY PUMP\n{r['symbol']} | {timeframe}\n"
+                f"Volume {ind.get('volume_x')}x average • taker buys {ind.get('taker_buy_pct')}% • RSI {ind.get('rsi')}\n"
+                f"Price: {pump['entry']}\nStop: {pump['stop']} (-{pump['stop_pct']}%)\nTP1: {pump['tp1']}  TP2: {pump['tp2']}\n"
+                f"⚠️ Not backtested. Pumps reverse fast — never chase.\n\nScanner only — manually verify the chart.")
     plan = r.get("trade_plan") if r.get("setup_type") == "KDRX_V2" else None
     if plan:
         return (f"KDRX V2 • NEW 5/5 SIGNAL (auto scan)\n{r['symbol']} | {timeframe} (trend: {r.get('higher_timeframe')})\n"

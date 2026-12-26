@@ -360,3 +360,57 @@ def test_tracker_one_trade_per_coin_and_stats_skip_overlaps():
               dict(strategy="A", tf="1h", symbol="X", status="closed", filled_at=11, closed_at=20, ret_pct=3.0, r_multiple=1)]
     s = tracker.stats(closed)[0]
     assert s["trades"] == 2 and s["win_rate"] == 0.5
+
+
+# ---- Pump detector ----
+from pump_detector import pump_early
+from auto_scan import format_alert
+
+
+def _pump_candles(last_vol=6000.0, last_close_mult=1.04, taker=0.7):
+    cs = []
+    for i in range(80):
+        c = 100 + 0.3 * math.sin(i / 2)
+        cs.append({"open_time": i, "close_time": i, "open": c - 0.05, "high": c + 0.4, "low": c - 0.4, "close": c,
+                   "volume": 1000.0, "taker_buy_base": 500.0})
+    o = cs[-1]["close"]; cl = o * last_close_mult
+    cs.append({"open_time": 80, "close_time": 80, "open": o, "high": cl * 1.002, "low": o * 0.999, "close": cl,
+               "volume": last_vol, "taker_buy_base": last_vol * taker})
+    return cs
+
+
+def test_pump_early_detects_volume_breakout():
+    r = pump_early("PUMPUSDT", "15m", _pump_candles())
+    assert r["signal"] is True and r["status"] == "EARLY PUMP" and r["match_count"] == 5
+    p = r["trade_plan"]
+    assert p["stop"] < p["entry"] < p["tp1"] < p["tp2"] and 1.5 <= p["stop_pct"] <= 8
+    assert "EARLY PUMP" in format_alert(r, "15m")
+
+
+def test_pump_early_rejects_quiet_or_seller_driven_candles():
+    assert pump_early("X", "15m", _pump_candles(last_vol=1200))["signal"] is False        # no volume spike
+    weak = pump_early("X", "15m", _pump_candles(taker=0.3))
+    assert weak["signal"] is False and weak["status"] == "PUMP WATCH"                      # 4/5 with spike
+    assert pump_early("X", "15m", _pump_candles(last_close_mult=1.15))["signal"] is False # already pumped (>8% above EMA20)
+    ran = _pump_candles()
+    for k in range(70, 80):                                                               # +1.5% per candle before the breakout
+        for f in ("open", "high", "low", "close"): ran[k][f] *= 1.015 ** (k - 69)
+    o = ran[79]["close"]; cl = o * 1.04
+    ran[80].update(open=o, close=cl, high=cl * 1.002, low=o * 0.999)                   # real breakout candle
+    r = pump_early("X", "15m", ran)
+    assert r["signal"] is False and {c["name"]: c["state"] for c in r["conditions"]}["still_early"] == "MISS"
+
+
+def test_pump_without_taker_data_is_never_a_signal():
+    cs = _pump_candles()
+    for c in cs: c.pop("taker_buy_base")
+    r = pump_early("X", "15m", cs)
+    assert r["signal"] is False and r["complete_evaluation"] is False
+
+
+
+
+def test_pump_plan_is_tracked_with_two_targets():
+    r = pump_early("PUMPUSDT", "15m", _pump_candles())
+    rec = tracker.make_record(r, "15m")
+    assert rec and rec["kind"] == "market" and rec["exits"] == "two" and rec["tp2"] > rec["tp1"]

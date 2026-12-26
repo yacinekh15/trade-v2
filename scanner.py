@@ -14,6 +14,7 @@ GENERIC_STRATEGIES = [
     "KDRX_V2",
     "KDRX_V3",
     "KDRX_CLONE",
+    "PUMP_EARLY",
 ]
 
 
