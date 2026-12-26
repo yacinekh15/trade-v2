@@ -23,7 +23,9 @@ import paper
 import signals_log
 from datetime import datetime, timezone
 TRACK_EVERY_SECONDS = 600
-SLOW_EVERY_SECONDS = 1800        # market mood + KDRX sync
+PAPER_EVERY_SECONDS = 240
+TF_SECONDS = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400}
+SLOW_EVERY_SECONDS = 3600        # market mood + KDRX sync
 RESULTS_KEY = "autoscan:results:v1"
 RESULTS_SAVE_SECONDS = 180
 MAX_STORED_RESULTS = 500
@@ -132,77 +134,90 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     seeded_raw = state.get("seeded_jobs")
     seeded = set(wanted) if seeded_raw is None else (set(seeded_raw) & wanted)
     active = {k: v for k, v in (state.get("active") or {}).items() if k.rsplit("|", 1)[0] in wanted}
-    # Volume filter first (one Binance call; website setting, 0 = off), then scan only the eligible coins.
-    # Usually all eligible coins fit in one call, so every timer call checks every coin.
-    eligible, _low, liq_error = liquidity(coins, settings["min_volume_usdt"])
-    universe = eligible if eligible else ([] if not liq_error else list(coins))
-    eligible_set = set(universe)
-    active = {k: v for k, v in active.items() if k.rsplit("|", 1)[1] in eligible_set}
-    if not universe:
-        state.update({"active": active, "eligible_coins": 0, "last_run": now})
-        set_json(STATE_KEY, state)
-        return {"ok": True, "enabled": True, "message": "No coin passed the volume filter.", "active_signals": len(active)}
-    size = batch_size(jobs)
-    cursor = int(state.get("cursor", 0)) % len(universe)
-    batch = universe[cursor:cursor + size]
-    next_cursor = cursor + len(batch)
-    sweep_done = next_cursor >= len(universe)
+    # Only scan when a new candle has closed: once every coin was checked for the current candle
+    # of the fastest selected timeframe, the next timer calls just follow trades (saves server CPU).
+    step = min(TF_SECONDS.get(t, 3600) for _, t in jobs)
+    bucket = int(now // step)
+    idle = (int(state.get("cursor", 0) or 0) == 0 and state.get("swept_bucket") == bucket
+            and state.get("swept_jobs") == sorted(wanted))
+    report, new_signals, sent, failed_tg, to_track, fresh_results, logged = [], [], 0, 0, [], {}, []
+    universe, eligible_set, cursor, batch, sweep_done = list(state.get("universe") or coins), set(), 0, [], False
+    if idle:
+        state["last_run"] = now
+        state["idle_calls"] = int(state.get("idle_calls", 0)) + 1
+    else:
+        # Volume filter first (one Binance call; website setting, 0 = off), then scan only the eligible coins.
+        # Usually all eligible coins fit in one call, so every timer call checks every coin.
+        eligible, _low, liq_error = liquidity(coins, settings["min_volume_usdt"])
+        universe = eligible if eligible else ([] if not liq_error else list(coins))
+        eligible_set = set(universe)
+        active = {k: v for k, v in active.items() if k.rsplit("|", 1)[1] in eligible_set}
+        if not universe:
+            state.update({"active": active, "eligible_coins": 0, "last_run": now})
+            set_json(STATE_KEY, state)
+            return {"ok": True, "enabled": True, "message": "No coin passed the volume filter.", "active_signals": len(active)}
+        size = batch_size(jobs)
+        cursor = int(state.get("cursor", 0)) % len(universe)
+        batch = universe[cursor:cursor + size]
+        next_cursor = cursor + len(batch)
+        sweep_done = next_cursor >= len(universe)
 
-    report, new_signals, sent, failed_tg = [], [], 0, 0
-    to_track = []
-    fresh_results = {}
-    logged = []
-    for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
-        strategies = [s for s, t in jobs if t == tf]
-        try:
-            payload = scan(batch, tf, strategies, CANDLE_LOOKBACK, 0)   # already liquidity-filtered
-        except Exception as e:                   # one bad timeframe must not stop the others
-            report.append({"timeframe": tf, "strategies": strategies, "error": str(e)[:200]})
-            continue
-        seen_keys = set()
-        for r in payload.get("results", []):
-            if r.get("setup_type") not in strategies:
+        for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
+            strategies = [s for s, t in jobs if t == tf]
+            try:
+                payload = scan(batch, tf, strategies, CANDLE_LOOKBACK, 0)   # already liquidity-filtered
+            except Exception as e:                   # one bad timeframe must not stop the others
+                report.append({"timeframe": tf, "strategies": strategies, "error": str(e)[:200]})
                 continue
-            key = f"{r['setup_type']}|{tf}|{r['symbol']}"
-            seen_keys.add(key)
-            fresh_results[key] = r
-            if r.get("signal"):
-                if key not in active and f"{r['setup_type']}|{tf}" not in seeded:
-                    active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
-                                   "score": r.get("score"), "seeded": True}
-                elif key not in active:
-                    active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
-                                   "score": r.get("score")}
-                    new_signals.append(f"{r['symbol']} {r['setup_type']} {tf}")
-                    if r.get("trade_plan"):
-                        to_track.append((r, tf))
-                    entry = signals_log.make(r, tf, now); logged.append(entry)
-                    if send_tg:
-                        if _send(send_message, format_alert(r, tf), [[("💰 Enter (paper)", f"e:{entry['id']}"), ("❌ Skip", f"s:{entry['id']}")]]):
-                            sent += 1
-                        else:
-                            failed_tg += 1
-            else:
-                active.pop(key, None)
-        for s in strategies:                     # skipped coins (low liquidity / no data) are not active
-            for sym in batch:
-                k = f"{s}|{tf}|{sym}"
-                if k not in seen_keys:
-                    active.pop(k, None)
-        report.append({"timeframe": tf, "strategies": strategies,
-                       "results": len(payload.get("results", [])), "signals": len(payload.get("signals", [])),
-                       "failed": len(payload.get("failed", [])), "skipped": len(payload.get("skipped", []))})
+            seen_keys = set()
+            for r in payload.get("results", []):
+                if r.get("setup_type") not in strategies:
+                    continue
+                key = f"{r['setup_type']}|{tf}|{r['symbol']}"
+                seen_keys.add(key)
+                fresh_results[key] = r
+                if r.get("signal"):
+                    if key not in active and f"{r['setup_type']}|{tf}" not in seeded:
+                        active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
+                                       "score": r.get("score"), "seeded": True}
+                    elif key not in active:
+                        active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
+                                       "score": r.get("score")}
+                        new_signals.append(f"{r['symbol']} {r['setup_type']} {tf}")
+                        if r.get("trade_plan"):
+                            to_track.append((r, tf))
+                        entry = signals_log.make(r, tf, now); logged.append(entry)
+                        if send_tg:
+                            if _send(send_message, format_alert(r, tf), [[("💰 Enter (paper)", f"e:{entry['id']}"), ("❌ Skip", f"s:{entry['id']}")]]):
+                                sent += 1
+                            else:
+                                failed_tg += 1
+                else:
+                    active.pop(key, None)
+            for s in strategies:                     # skipped coins (low liquidity / no data) are not active
+                for sym in batch:
+                    k = f"{s}|{tf}|{sym}"
+                    if k not in seen_keys:
+                        active.pop(k, None)
+            report.append({"timeframe": tf, "strategies": strategies,
+                           "results": len(payload.get("results", [])), "signals": len(payload.get("signals", [])),
+                           "failed": len(payload.get("failed", [])), "skipped": len(payload.get("skipped", []))})
 
-    state.update({
-        "cursor": 0 if sweep_done else next_cursor,
-        "active": active,
-        "last_run": now,
-        "last_sweep_done": now if sweep_done else state.get("last_sweep_done"),
-        "calls": int(state.get("calls", 0)) + 1,
-        "seeded_jobs": sorted(seeded | wanted) if sweep_done else sorted(seeded),
-        "eligible_coins": len(universe),
-        "last_report": report,
-    })
+        state.update({
+            "cursor": 0 if sweep_done else next_cursor,
+            "active": active,
+            "last_run": now,
+            "last_sweep_done": now if sweep_done else state.get("last_sweep_done"),
+            "calls": int(state.get("calls", 0)) + 1,
+            "seeded_jobs": sorted(seeded | wanted) if sweep_done else sorted(seeded),
+            "eligible_coins": len(universe),
+            "last_report": report,
+        })
+        if cursor == 0:
+            state["sweep_bucket"] = bucket
+        if sweep_done:
+            state.update({"swept_bucket": state.get("sweep_bucket", bucket), "swept_jobs": sorted(wanted),
+                          "universe": list(universe)})
     fetch = fetch_candles or (lambda s, tf, n: get_klines(s, tf, n))
     extras, mood_out = [], None
     if now - float(state.get("last_slow", 0) or 0) >= SLOW_EVERY_SECONDS:
@@ -262,7 +277,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                     send_message(f"💰 PAPER • {r['symbol']}\nAuto-opened from {r['setup_type'].replace('_', ' ')} {tf}")
             except ValueError:
                 pass
-        if opened or acc["open"]:
+        if opened or (acc["open"] and now - float(state.get("last_paper", 0) or 0) >= PAPER_EVERY_SECONDS):
+            state["last_paper"] = now
             paper.update(acc, lambda s, n: fetch(s, "15m", n), now, notify=send_message if send_tg else None)
             acc["_refreshed"] = now
             set_json(paper.KEY, acc)
@@ -276,11 +292,12 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                 state["last_weekly"] = now
         except Exception:
             pass
-    _save_live_results(get_json, set_json, state, fresh_results, wanted, eligible_set,
-                       full_universe=(cursor == 0 and sweep_done), force=bool(new_signals), now=now)
+    if not idle:
+        _save_live_results(get_json, set_json, state, fresh_results, wanted, eligible_set,
+                           full_universe=(cursor == 0 and sweep_done), force=bool(new_signals), now=now)
     set_json(STATE_KEY, state)
     return {"ok": True, "enabled": True, "tracker": track, "eligible_coins": len(universe), "total_coins": len(coins),
-            "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(universe)} eligible",
+            "batch": "idle: every coin already checked for this candle" if idle else f"{cursor + 1}-{cursor + len(batch)} of {len(universe)} eligible",
             "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
             "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,
             "active_signals": len(active)}

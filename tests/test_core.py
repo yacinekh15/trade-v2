@@ -150,14 +150,14 @@ def test_auto_scan_groups_by_timeframe_and_alerts_once_per_new_signal():
     coins = [f"C{i}USDT" for i in range(30)]
     sent, calls = [], []
     send = lambda m: sent.append(m) or True
-    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls), now=1_800_000_000 + 1 * 14400, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert sorted(c[0] for c in calls) == ["1h", "4h"]                    # one scan per timeframe
     assert set(calls[0][1]) == {"KDRX_V2", "KDRX_V1"} and r1["sweep_done"] is True
     assert len(sent) == 3 and len(r1["new_signals"]) == 3                 # C1 on each of the 3 jobs
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), now=1_800_000_000 + 2 * 14400, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert len(sent) == 3                                                 # still active -> no repeat
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()), now=1_800_000_000 + 3 * 14400, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), now=1_800_000_000 + 4 * 14400, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert len(sent) == 6                                                 # ended, then new again
 
 
@@ -339,10 +339,10 @@ def test_new_job_first_pass_only_seeds_no_alerts():
     sent = []
     store[SETTINGS_KEY]["jobs"] = ["KDRX_V2:1h", "KDRX_CLONE:1h"]        # user ticks a new strategy
     r1 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, _fake_scan_factory({"C1USDT"}),
-                       liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+                       now=1_800_000_000 + 1 * 3600, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert r1["new_signals"] == ["C1USDT KDRX_V2 1h"]                     # clone only seeded
     r2 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, _fake_scan_factory({"C1USDT", "C2USDT"}),
-                       liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+                       now=1_800_000_000 + 2 * 3600, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert sorted(r2["new_signals"]) == ["C2USDT KDRX_CLONE 1h", "C2USDT KDRX_V2 1h"]
 
 
@@ -540,3 +540,13 @@ def test_volume_filter_setting_is_used_and_can_be_off():
         run_auto_scan(["AUSDT", "BUSDT"], get, put, lambda *a, **k: True, False, _fake_scan_factory(set()),
                       liquidity=liq, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
         assert seen == [wanted]
+
+
+def test_auto_scan_waits_for_next_candle_after_full_sweep():
+    store, get, put = _store({"enabled": True, "telegram": False, "jobs": ["TWO_GREEN:1h"]})
+    calls = []; coins = [f"C{i}USDT" for i in range(5)]; t = 1_800_000_000 + 60
+    run_auto_scan(coins, get, put, lambda *a, **k: True, False, _fake_scan_factory(set(), calls), now=t, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    r = run_auto_scan(coins, get, put, lambda *a, **k: True, False, _fake_scan_factory(set(), calls), now=t + 120, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert len(calls) == 1 and r["batch"].startswith("idle")             # same 1h candle -> no rescan
+    run_auto_scan(coins, get, put, lambda *a, **k: True, False, _fake_scan_factory(set(), calls), now=t + 3600, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert len(calls) == 2                                                # new candle -> scan again
