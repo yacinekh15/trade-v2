@@ -533,3 +533,10 @@ async def telegram_webhook(request: Request):
     except HTTPException as e:
         _tg("answerCallbackQuery", callback_query_id=cq.get("id"), text=str(e.detail)[:190], show_alert="true")
     return {"ok": True}
+
+
+# ---- Website pages when running outside Vercel (Render, local): Vercel serves public/ itself ----
+_PUBLIC = os.path.join(ROOT, "public")
+if os.path.isdir(_PUBLIC) and not os.environ.get("VERCEL"):
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/", StaticFiles(directory=_PUBLIC, html=True), name="site")
