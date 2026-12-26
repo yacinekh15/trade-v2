@@ -57,7 +57,16 @@ def clean_settings(raw):
     jobs = parse_jobs(raw.get("jobs", DEFAULT_SETTINGS["jobs"]))
     return {"enabled": bool(raw.get("enabled", False)),
             "telegram": bool(raw.get("telegram", True)),
-            "jobs": [f"{s}:{t}" for s, t in jobs]}
+            "jobs": [f"{s}:{t}" for s, t in jobs],
+            "min_volume_usdt": clean_min_volume(raw.get("min_volume_usdt"))}
+
+
+def clean_min_volume(v):
+    """Minimum 24h volume in USDT for all scans; 0 = filter off (only coins listed on Binance Spot)."""
+    try:
+        return max(0.0, float(v))
+    except (TypeError, ValueError):
+        return float(LIQUIDITY_MIN_USDT)
 
 
 def batch_size(jobs):
@@ -123,16 +132,16 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     seeded_raw = state.get("seeded_jobs")
     seeded = set(wanted) if seeded_raw is None else (set(seeded_raw) & wanted)
     active = {k: v for k, v in (state.get("active") or {}).items() if k.rsplit("|", 1)[0] in wanted}
-    # Liquidity first (one Binance call), then scan only the eligible coins.
+    # Volume filter first (one Binance call; website setting, 0 = off), then scan only the eligible coins.
     # Usually all eligible coins fit in one call, so every timer call checks every coin.
-    eligible, _low, liq_error = liquidity(coins, LIQUIDITY_MIN_USDT)
+    eligible, _low, liq_error = liquidity(coins, settings["min_volume_usdt"])
     universe = eligible if eligible else ([] if not liq_error else list(coins))
     eligible_set = set(universe)
     active = {k: v for k, v in active.items() if k.rsplit("|", 1)[1] in eligible_set}
     if not universe:
         state.update({"active": active, "eligible_coins": 0, "last_run": now})
         set_json(STATE_KEY, state)
-        return {"ok": True, "enabled": True, "message": "No coin passed the liquidity filter.", "active_signals": len(active)}
+        return {"ok": True, "enabled": True, "message": "No coin passed the volume filter.", "active_signals": len(active)}
     size = batch_size(jobs)
     cursor = int(state.get("cursor", 0)) % len(universe)
     batch = universe[cursor:cursor + size]

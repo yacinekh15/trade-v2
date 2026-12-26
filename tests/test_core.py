@@ -527,3 +527,16 @@ def test_auto_scan_logs_signals_and_adds_enter_skip_buttons():
     log = store[signals_log.KEY]
     assert len(log) == 1 and log[0]["symbol"] == "C1USDT" and log[0]["decision"] == "waiting"
     assert sent[0][1][0][0][1] == f"e:{log[0]['id']}" and sent[0][1][0][1][1] == f"s:{log[0]['id']}"
+
+
+def test_volume_filter_setting_is_used_and_can_be_off():
+    from auto_scan import clean_settings
+    assert clean_settings({})["min_volume_usdt"] > 0                      # default from env/config
+    assert clean_settings({"min_volume_usdt": 0})["min_volume_usdt"] == 0
+    for wanted in (0, 2_000_000):
+        store, get, put = _store({"enabled": True, "telegram": False, "jobs": ["TWO_GREEN:1h"], "min_volume_usdt": wanted})
+        seen = []
+        def liq(coins, minimum): seen.append(minimum); return list(coins), [], None
+        run_auto_scan(["AUSDT", "BUSDT"], get, put, lambda *a, **k: True, False, _fake_scan_factory(set()),
+                      liquidity=liq, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+        assert seen == [wanted]

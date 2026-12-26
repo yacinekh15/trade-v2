@@ -1,4 +1,5 @@
 """Trade-HHJ Vercel API for the fresh multi-strategy Binance Spot scanner."""
+from typing import Optional as _Opt
 import os,sys,time,traceback
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)));sys.path.insert(0,ROOT)
 from fastapi import FastAPI,Header,HTTPException,Query
@@ -52,9 +53,14 @@ def _load(key,default):
     try:return get_json(key,default)
     except Exception:return default
 
+def _min_volume():
+    """Website setting (Auto Scan panel) for every scan; 0 = volume filter off."""
+    try:return clean_settings(_fresh(AUTO_SETTINGS_KEY, AUTO_DEFAULTS))["min_volume_usdt"]
+    except Exception:return LIQUIDITY_MIN_USDT
+
 def do_scan(tf,strategy,telegram_enabled=False):
     started=time.time(); coins=load_coins()
-    payload=run_scan(coins,tf,strategy,CANDLE_LOOKBACK,LIQUIDITY_MIN_USDT)
+    payload=run_scan(coins,tf,strategy,CANDLE_LOOKBACK,_min_volume())
     alerts=alert_signals(payload["signals"],tf,telegram_enabled)
     results=payload["results"]
     out={"status":"ok","timeframe":tf,"strategy":strategy,"updated_at":time.time(),"duration_seconds":round(time.time()-started,2),
@@ -70,7 +76,7 @@ async def health():
 
 @app.get("/api/config")
 async def config_endpoint():
-    return {"timeframes":TIMEFRAMES,"strategies":list(STRATEGIES),"all_strategies":list(STRATEGIES),"default_timeframe":DEFAULT_TIMEFRAME,"auto_scan_seconds":AUTO_SCAN_SECONDS,"liquidity_min_usdt":LIQUIDITY_MIN_USDT,"telegram_configured":bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),"coin_count":len(load_coins())}
+    return {"timeframes":TIMEFRAMES,"strategies":list(STRATEGIES),"all_strategies":list(STRATEGIES),"default_timeframe":DEFAULT_TIMEFRAME,"auto_scan_seconds":AUTO_SCAN_SECONDS,"liquidity_min_usdt":_min_volume(),"telegram_configured":bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),"coin_count":len(load_coins())}
 
 @app.get("/api/results")
 async def results(timeframe:str=DEFAULT_TIMEFRAME,strategy:str="EMA200_CROSS"):
@@ -91,7 +97,7 @@ async def scan_batch(req: BatchRequest, secret: str = Query(""), x_scan_secret: 
     if not req.symbols or len(req.symbols) > 50: raise HTTPException(400, "symbols must contain 1-50 coins")
     # ALL is a single request: one liquidity pass, one primary timeframe candle
     # fetch, and (for 5m) one 15m fetch shared by the VWAP strategy.
-    a=run_scan(req.symbols, req.timeframe, req.strategy, CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT)
+    a=run_scan(req.symbols, req.timeframe, req.strategy, CANDLE_LOOKBACK, _min_volume())
     results=a["results"]; signals=a["signals"]
     tg_signals=[s for s in signals if not _server_covers(s.get("setup_type"),req.timeframe)] if req.telegram else signals
     alerts=alert_signals(tg_signals,req.timeframe,req.telegram)
@@ -171,6 +177,7 @@ class AutoScanSettings(BaseModel):
     enabled: bool
     telegram: bool = True
     jobs: list[str] = []
+    min_volume_usdt: _Opt[float] = None
 
 
 def _fresh(key, default):
@@ -203,7 +210,10 @@ async def auto_scan_get_settings():
 @app.post("/api/auto-scan/settings")
 async def auto_scan_set_settings(body: AutoScanSettings, x_admin_password: str = Header("", alias="X-Admin-Password")):
     _admin(x_admin_password)
-    settings = clean_settings(body.model_dump() if hasattr(body, "model_dump") else body.dict())
+    raw = body.model_dump() if hasattr(body, "model_dump") else body.dict()
+    if raw.get("min_volume_usdt") is None:       # not sent: keep the saved value
+        raw["min_volume_usdt"] = clean_settings(_fresh(AUTO_SETTINGS_KEY, AUTO_DEFAULTS))["min_volume_usdt"]
+    settings = clean_settings(raw)
     if body.jobs and not settings["jobs"]:
         raise HTTPException(400, "No valid strategy/timeframe selected")
     _save(AUTO_SETTINGS_KEY, settings)
