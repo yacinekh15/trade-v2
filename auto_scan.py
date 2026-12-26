@@ -19,6 +19,7 @@ from binance_data import liquidity_filter, get_klines
 import tracker
 import market_mood
 import kdrx_live
+import paper
 from datetime import datetime, timezone
 TRACK_EVERY_SECONDS = 600
 SLOW_EVERY_SECONDS = 1800        # market mood + KDRX sync
@@ -207,6 +208,37 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
             track = {"error": str(e)[:200]}
+    # paper account: auto-open signals of the strategies you selected, then follow open positions
+    try:
+        acc = paper.load(get_json)
+        auto = set(acc["settings"].get("auto_strategies") or [])
+        opened = 0
+        for r, tf in to_track:
+            p = r.get("trade_plan") or {}
+            if r.get("setup_type") not in auto or not p.get("entry") or not p.get("stop") or not p.get("tp1"):
+                continue
+            if any(o["symbol"] == r["symbol"] and o["source"] == r["setup_type"] for o in acc["open"]):
+                continue
+            tps = [x for x in (p.get("tp1"), p.get("tp2"), p.get("tp3")) if x]
+            limit = "LIMIT" in str(p.get("entry_type", "")).upper() or "DIP" in str(p.get("entry_type", "")).upper()
+            try:
+                if limit:
+                    paper.open_position(acc, r["symbol"], float(p["entry"]), float(p["stop"]), tps, now, source=r["setup_type"],
+                                        kind="limit", note=f"auto {tf}")
+                else:
+                    paper.open_position(acc, r["symbol"], float(p["entry"]), float(p["stop"]), tps, now, source=r["setup_type"],
+                                        kind="market", note=f"auto {tf}", market_price=float(r.get("price") or p["entry"]))
+                opened += 1
+                if send_tg:
+                    send_message(f"💰 PAPER • {r['symbol']}\nAuto-opened from {r['setup_type'].replace('_', ' ')} {tf}")
+            except ValueError:
+                pass
+        if opened or acc["open"]:
+            paper.update(acc, lambda s, n: fetch(s, "15m", n), now, notify=send_message if send_tg else None)
+            acc["_refreshed"] = now
+            set_json(paper.KEY, acc)
+    except Exception:
+        pass                                     # paper account must never break scanning
     # weekly Telegram summary: Sunday from 18:00 UTC, once a week
     dt = datetime.fromtimestamp(now, timezone.utc)
     if send_tg and dt.weekday() == 6 and dt.hour >= 18 and now - float(state.get("last_weekly", 0) or 0) > 6 * 86400:

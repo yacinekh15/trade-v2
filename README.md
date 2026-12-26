@@ -162,3 +162,13 @@ when a coin newly becomes a signal. Status: `/api/auto-scan/status`.
 - **No double Telegram**: browser scans skip alerts the server auto scan already sends.
 - **ADMIN_PASSWORD** (optional Vercel env var): protects settings, Telegram switch and paper trades.
 - Removed the failing GitHub Actions schedule (cron-job.org calls `/api/auto-scan` every minute).
+
+## 💰 Paper account (2026-12-26)
+Pretend money on real Binance prices, with you in control (`paper.py`, `/api/paper*`, Paper account tab):
+- **Paste a KDRX Telegram post** (Arabic or English): coin, entry, targets and stop are read automatically;
+  buy now at the market (his stop/target distances kept) or put a limit order at his price.
+- **Your own trade**: coin, optional limit entry, stop, 1–3 targets. **Paper trade** button on any scanner signal.
+- **Close or cancel** any position yourself at the current price.
+- Size: risk `risk_pct` of the balance (default 1% of $1,000); 3 targets -> 50/30/20 with stop to entry after TP1;
+  fees 0.1% + 0.05% slippage per side; checked on 15m candles every minute by the server.
+- Optional **auto-open** for KDRX V2 / V3 / Clone / Pump signals; Telegram messages in $ for every step.

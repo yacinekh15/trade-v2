@@ -414,3 +414,74 @@ def test_pump_plan_is_tracked_with_two_targets():
     r = pump_early("PUMPUSDT", "15m", _pump_candles())
     rec = tracker.make_record(r, "15m")
     assert rec and rec["kind"] == "market" and rec["exits"] == "two" and rec["tp2"] > rec["tp1"]
+
+
+# ---- Paper account ----
+import paper
+
+POLYX_MSG = """صفقة سريعة في عملة
+POLYX/USD - Halal coin
+الدخول بالسعر الحالي: 0.0222
+الأهداف:
+✅ 0.0227
+✅ 0.02355
+✅ 0.02423
+وقف الخسارة 🧨
+عند 0.02152 $
+التراك ريكورد لكل الصفقات 🔐
+https://kdrx.online/vip-record"""
+
+
+def _acc():
+    return paper.load(lambda k, d=None: None)
+
+
+def _c15(i, o, h, l, c, t0=1_000_000):
+    return {"open_time": t0 * 1000 + i * 900_000, "close_time": t0 * 1000 + (i + 1) * 900_000 - 1, "open": o, "high": h, "low": l, "close": c}
+
+
+def test_paper_parses_kdrx_message():
+    p = paper.parse_signal(POLYX_MSG)
+    assert p == {"symbol": "POLYXUSDT", "entry": 0.0222, "stop": 0.02152, "targets": [0.0227, 0.02355, 0.02423], "at_market": True}
+    assert paper.parse_signal("SOL/USDT entry 120.5 targets 124 128 132 stop 116")["targets"] == [124.0, 128.0, 132.0]
+
+
+def test_paper_position_size_is_1pct_risk():
+    acc = _acc()
+    pos = paper.open_position(acc, "XUSDT", 100.0, 97.0, [101.0, 106.0, 109.0], 1_000_000, kind="market", market_price=100.0)
+    assert abs(pos["risk_usd"] - 10.0) < 1e-6 and abs(pos["value_usd"] - 333.33) < 0.01
+
+
+def test_paper_tp1_half_then_breakeven_and_dollars():
+    acc = _acc()
+    pos = paper.open_position(acc, "XUSDT", 100.0, 97.0, [101.0, 106.0, 109.0], 1_000_000, kind="market", market_price=100.0)
+    cs = [_c15(0, 100, 101.2, 99.5, 101), _c15(1, 101, 101.1, 99.9, 100.2)]
+    paper.update(acc, lambda s, n: cs, 1_000_000 + 1800)
+    done = acc["closed"][0]
+    gross = 0.5 * pos["qty"] * 1.0                              # half sold at TP1 (+1), rest closed at entry
+    assert done["exit_reason"] == "TP1 then entry" and abs(done["pnl_usd"] - (gross - done["fees_usd"])) < 0.01
+    assert abs(paper.balance(acc) - (1000 + done["pnl_usd"])) < 1e-9
+
+
+def test_paper_stop_loses_about_risk():
+    acc = _acc()
+    paper.open_position(acc, "XUSDT", 100.0, 97.0, [101.0, 106.0], 1_000_000, kind="market", market_price=100.0)
+    paper.update(acc, lambda s, n: [_c15(0, 100, 100.3, 96.5, 96.8)], 1_000_000 + 900)
+    assert acc["closed"][0]["exit_reason"] == "stop" and -11.01 < acc["closed"][0]["pnl_usd"] < -10
+
+
+def test_paper_limit_fill_and_cancel():
+    acc = _acc()
+    paper.open_position(acc, "XUSDT", 99.0, 97.0, [103.0], 1_000_000, kind="limit")
+    paper.update(acc, lambda s, n: [_c15(0, 100, 103.5, 99.5, 103)], 1_000_000 + 900)
+    assert acc["closed"][0]["status"] == "cancelled"
+    paper.open_position(acc, "YUSDT", 99.0, 97.0, [103.0], 1_000_000, kind="limit")
+    paper.update(acc, lambda s, n: [_c15(0, 100, 100.2, 98.8, 99.4), _c15(1, 99.4, 103.4, 99.3, 103)], 1_000_000 + 1800)
+    assert acc["closed"][0]["exit_reason"] == "TP1" and acc["closed"][0]["pnl_usd"] > 0
+
+
+def test_paper_kdrx_market_keeps_his_distances():
+    acc = _acc()
+    pos = paper.open_position(acc, "POLYXUSDT", 0.0222, 0.02152, [0.0227, 0.02355, 0.02423], 1_000_000,
+                              source="kdrx", kind="market", market_price=0.0224, his_entry=0.0222)
+    assert abs(pos["entry"] - 0.0224) < 1e-12 and abs(pos["stop"] - (0.02152 + 0.0002)) < 1e-12

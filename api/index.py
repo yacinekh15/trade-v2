@@ -269,3 +269,117 @@ async def market_mood_view():
 @app.get("/api/admin/check")
 async def admin_check(x_admin_password: str = Header("", alias="X-Admin-Password")):
     return {"protected": bool(ADMIN_PASSWORD), "ok": (not ADMIN_PASSWORD) or x_admin_password == ADMIN_PASSWORD}
+
+
+# ---- Paper account (pretend money on real prices; you open/close, or auto-open selected strategies) ----
+import paper as _paper
+from typing import List, Optional
+
+
+class PaperSettings(BaseModel):
+    start_balance: float = 1000.0
+    risk_pct: float = 1.0
+    auto_strategies: List[str] = []
+    time_stop_hours: float = 96
+
+
+class PaperParse(BaseModel):
+    text: str
+
+
+class PaperOpen(BaseModel):
+    symbol: str
+    entry: Optional[float] = None
+    stop: float
+    targets: List[float]
+    at_market: bool = True
+    source: str = "manual"
+    note: str = ""
+    time_stop_hours: Optional[float] = None
+
+
+def _last_price(symbol):
+    c = get_klines(symbol, "1m", 3)
+    if not c: raise HTTPException(400, f"No price for {symbol}")
+    return float(c[-1]["close"])
+
+
+def _paper_refresh(acc, force=False):
+    now = time.time()
+    if force or now - float(acc.get("_refreshed", 0) or 0) > 60:
+        _paper.update(acc, lambda s, n: get_klines(s, "15m", n), now)
+        acc["_refreshed"] = now
+        _save(_paper.KEY, acc)
+
+
+@app.get("/api/paper")
+async def paper_account():
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    try: _paper_refresh(acc)
+    except Exception: pass
+    return {"settings": acc["settings"], "summary": _paper.summary(acc), "open": acc["open"],
+            "closed": acc["closed"][:200], "equity": acc["equity"]}
+
+
+@app.post("/api/paper/settings")
+async def paper_settings(body: PaperSettings, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
+    if body.start_balance <= 0 or not (0.1 <= body.risk_pct <= 10): raise HTTPException(400, "balance > 0 and risk 0.1-10%")
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    acc["settings"] = {"start_balance": body.start_balance, "risk_pct": body.risk_pct,
+                       "auto_strategies": [s for s in body.auto_strategies if s in STRATEGIES], "time_stop_hours": body.time_stop_hours}
+    _save(_paper.KEY, acc); return {"ok": True, "settings": acc["settings"]}
+
+
+@app.post("/api/paper/parse")
+async def paper_parse(body: PaperParse):
+    try: p = _paper.parse_signal(body.text)
+    except ValueError as e: raise HTTPException(400, str(e))
+    try: p["current_price"] = _last_price(p["symbol"])
+    except Exception: p["current_price"] = None
+    acc = _paper.load(lambda k, d=None: _fresh(k, d)); bal = _paper.balance(acc)
+    p["risk_usd"] = round(bal * acc["settings"]["risk_pct"] / 100, 2); p["balance"] = round(bal, 2)
+    return p
+
+
+@app.post("/api/paper/open")
+async def paper_open(body: PaperOpen, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
+    sym = body.symbol.upper().strip().replace("/", "")
+    if not sym.endswith("USDT"): sym = sym.replace("USD", "") + "USDT"
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    try:
+        if body.at_market or body.entry is None:
+            px = _last_price(sym)
+            pos = _paper.open_position(acc, sym, body.entry or px, body.stop, sorted(body.targets), time.time(), source=body.source,
+                                       kind="market", note=body.note, market_price=px, his_entry=body.entry if body.source == "kdrx" else None,
+                                       time_stop_hours=body.time_stop_hours)
+        else:
+            pos = _paper.open_position(acc, sym, body.entry, body.stop, sorted(body.targets), time.time(), source=body.source,
+                                       kind="limit", note=body.note, time_stop_hours=body.time_stop_hours)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    _save(_paper.KEY, acc); return {"ok": True, "position": pos}
+
+
+@app.post("/api/paper/close/{pid}")
+async def paper_close(pid: str, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    pos = next((p for p in acc["open"] if p["id"] == pid), None)
+    if not pos: raise HTTPException(404, "Position not found")
+    now = time.time()
+    if pos["status"] == "pending":
+        pos.update(status="cancelled", closed_at=now, exit_reason="cancelled by you", pnl_usd=0.0, ret_pct=0.0)
+    else:
+        _paper._close(pos, _last_price(pos["symbol"]), now, "closed by you")
+    acc["open"].remove(pos); acc["closed"].insert(0, pos)
+    acc["equity"].append([now, round(_paper.balance(acc), 2)])
+    _save(_paper.KEY, acc); return {"ok": True, "position": pos, "balance": round(_paper.balance(acc), 2)}
+
+
+@app.post("/api/paper/reset")
+async def paper_reset(x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    _save(_paper.KEY, {"settings": acc["settings"], "open": [], "closed": [], "equity": []}); return {"ok": True}
