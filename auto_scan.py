@@ -20,6 +20,7 @@ import tracker
 import market_mood
 import kdrx_live
 import paper
+import signals_log
 from datetime import datetime, timezone
 TRACK_EVERY_SECONDS = 600
 SLOW_EVERY_SECONDS = 1800        # market mood + KDRX sync
@@ -90,6 +91,14 @@ def format_alert(r, timeframe):
             f"Why: {'; '.join(r.get('reasons', [])[:5])}\n\nScanner only — manually verify the chart.")
 
 
+def _send(send_message, text, buttons=None):
+    """Send with Enter/Skip buttons when the sender supports them (plain text otherwise)."""
+    try:
+        return send_message(text, buttons=buttons)
+    except TypeError:
+        return send_message(text)
+
+
 def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None,
                   liquidity=liquidity_filter, fetch_candles=None, fetch_kdrx=None):
     now = time.time() if now is None else now
@@ -133,6 +142,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     report, new_signals, sent, failed_tg = [], [], 0, 0
     to_track = []
     fresh_results = {}
+    logged = []
     for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
         strategies = [s for s, t in jobs if t == tf]
         try:
@@ -157,8 +167,9 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                     new_signals.append(f"{r['symbol']} {r['setup_type']} {tf}")
                     if r.get("trade_plan"):
                         to_track.append((r, tf))
+                    entry = signals_log.make(r, tf, now); logged.append(entry)
                     if send_tg:
-                        if send_message(format_alert(r, tf)):
+                        if _send(send_message, format_alert(r, tf), [[("💰 Enter (paper)", f"e:{entry['id']}"), ("❌ Skip", f"s:{entry['id']}")]]):
                             sent += 1
                         else:
                             failed_tg += 1
@@ -208,6 +219,15 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
             track = {"error": str(e)[:200]}
+    # signal history: every new signal + what the price did after it (1h / 4h / 24h)
+    try:
+        if logged or now - float(state.get("last_siglog", 0) or 0) >= TRACK_EVERY_SECONDS:
+            log = get_json(signals_log.KEY, []) or []
+            signals_log.add(log, logged)
+            signals_log.update_results(log, lambda s, n: fetch(s, "1h", n), now)
+            set_json(signals_log.KEY, log); state["last_siglog"] = now
+    except Exception:
+        pass                                     # history must never break scanning
     # paper account: auto-open signals of the strategies you selected, then follow open positions
     try:
         acc = paper.load(get_json)

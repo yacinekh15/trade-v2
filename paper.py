@@ -21,7 +21,8 @@ KEY = "paper:v1"
 COST_PCT = 0.15
 TF_MS = 900_000                       # positions are followed on 15m candles
 MAX_OPEN = 25
-DEFAULT_SETTINGS = {"start_balance": 1000.0, "risk_pct": 1.0, "auto_strategies": [], "time_stop_hours": 96}
+DEFAULT_SETTINGS = {"start_balance": 1000.0, "risk_pct": 1.0, "auto_strategies": [], "time_stop_hours": 96,
+                    "default_stop_pct": 3.0}
 
 
 # ---------------------------------------------------------------- parsing KDRX / free-text signals
@@ -224,3 +225,21 @@ def summary(acc):
             "profit_factor": round(gain / loss, 2) if loss else None,
             "open_count": len([p for p in acc["open"] if p["status"] == "open"]),
             "pending_count": len([p for p in acc["open"] if p["status"] == "pending"])}
+
+
+def open_from_signal(acc, sig, market_price, now):
+    """Enter a logged scanner signal: its own trade plan if it has one, otherwise a stop
+    `default_stop_pct` below the price and targets at 1R / 2R / 3R."""
+    p = sig.get("plan") or {}
+    tps = [x for x in (p.get("tp1"), p.get("tp2"), p.get("tp3")) if x]
+    if p.get("stop") and tps:
+        limit = any(k in str(p.get("entry_type", "")).upper() for k in ("LIMIT", "DIP"))
+        if limit and market_price > float(p["entry"]):
+            return open_position(acc, sig["symbol"], float(p["entry"]), float(p["stop"]), tps, now, source=sig["strategy"],
+                                 kind="limit", note=f"signal {sig['tf']}")
+        return open_position(acc, sig["symbol"], float(p["entry"]), float(p["stop"]), tps, now, source=sig["strategy"],
+                             kind="market", note=f"signal {sig['tf']}", market_price=market_price, his_entry=float(p["entry"]))
+    d = acc["settings"].get("default_stop_pct", 3.0) / 100
+    stop = market_price * (1 - d); R = market_price - stop
+    return open_position(acc, sig["symbol"], market_price, stop, [market_price + R, market_price + 2 * R, market_price + 3 * R], now,
+                         source=sig["strategy"], kind="market", note=f"signal {sig['tf']} (default {d*100:.1f}% stop)", market_price=market_price)

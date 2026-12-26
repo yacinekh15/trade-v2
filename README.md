@@ -172,3 +172,11 @@ Pretend money on real Binance prices, with you in control (`paper.py`, `/api/pap
 - Size: risk `risk_pct` of the balance (default 1% of $1,000); 3 targets -> 50/30/20 with stop to entry after TP1;
   fees 0.1% + 0.05% slippage per side; checked on 15m candles every minute by the server.
 - Optional **auto-open** for KDRX V2 / V3 / Clone / Pump signals; Telegram messages in $ for every step.
+
+## 📜 Signal history + Enter / Skip (2026-12-26)
+- Every new signal from the server auto scan (all strategies) is logged (`signals_log.py`, `/api/signals`)
+  with the price after 1h / 4h / 24h and the best rise / worst dip within 24h — entered or not.
+- **You choose**: press **💰 Enter** or **Skip** in the Signals tab, or tap the buttons under the Telegram alert
+  (connect once with "🔔 Connect Telegram buttons", which sets the bot's webhook to `/api/telegram/webhook`).
+- Enter opens a paper trade at the current price with the signal's own stop/targets; signals without a plan get a
+  default stop (`default_stop_pct`, 3%) and targets at 1R / 2R / 3R. The paper trade's result in $ is shown next to it.

@@ -281,6 +281,7 @@ class PaperSettings(BaseModel):
     risk_pct: float = 1.0
     auto_strategies: List[str] = []
     time_stop_hours: float = 96
+    default_stop_pct: float = 3.0
 
 
 class PaperParse(BaseModel):
@@ -327,7 +328,8 @@ async def paper_settings(body: PaperSettings, x_admin_password: str = Header("",
     if body.start_balance <= 0 or not (0.1 <= body.risk_pct <= 10): raise HTTPException(400, "balance > 0 and risk 0.1-10%")
     acc = _paper.load(lambda k, d=None: _fresh(k, d))
     acc["settings"] = {"start_balance": body.start_balance, "risk_pct": body.risk_pct,
-                       "auto_strategies": [s for s in body.auto_strategies if s in STRATEGIES], "time_stop_hours": body.time_stop_hours}
+                       "auto_strategies": [s for s in body.auto_strategies if s in STRATEGIES], "time_stop_hours": body.time_stop_hours,
+                       "default_stop_pct": min(max(body.default_stop_pct, 0.5), 20)}
     _save(_paper.KEY, acc); return {"ok": True, "settings": acc["settings"]}
 
 
@@ -383,3 +385,109 @@ async def paper_reset(x_admin_password: str = Header("", alias="X-Admin-Password
     _admin(x_admin_password)
     acc = _paper.load(lambda k, d=None: _fresh(k, d))
     _save(_paper.KEY, {"settings": acc["settings"], "open": [], "closed": [], "equity": []}); return {"ok": True}
+
+
+# ---- Signal history: every scanner signal, your decision (enter / skip) and what happened after ----
+import signals_log as _sl
+import hashlib as _hashlib
+from fastapi import Request
+from telegram_alerts import telegram_api as _tg
+
+
+def _signal_entry(sig_id, now=None):
+    """Enter a logged signal as a paper trade. Returns (signal, position) or raises HTTPException."""
+    now = now or time.time()
+    log = _fresh(_sl.KEY, []) or []
+    sig = next((x for x in log if x["id"] == sig_id), None)
+    if not sig: raise HTTPException(404, "Signal not found")
+    if sig["decision"] == "entered": raise HTTPException(409, "Already entered")
+    if now - sig["t"] > 24 * 3600: raise HTTPException(410, "Signal is older than 24 hours")
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    try:
+        pos = _paper.open_from_signal(acc, sig, _last_price(sig["symbol"]), now)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    sig.update(decision="entered", position_id=pos["id"], decided_at=now)
+    _save(_paper.KEY, acc); _save(_sl.KEY, log)
+    return sig, pos
+
+
+def _signal_skip(sig_id):
+    log = _fresh(_sl.KEY, []) or []
+    sig = next((x for x in log if x["id"] == sig_id), None)
+    if not sig: raise HTTPException(404, "Signal not found")
+    if sig["decision"] == "waiting":
+        sig.update(decision="skipped", decided_at=time.time()); _save(_sl.KEY, log)
+    return sig
+
+
+@app.get("/api/signals")
+async def signals_history():
+    log = _fresh(_sl.KEY, []) or []
+    acc = _paper.load(lambda k, d=None: _fresh(k, d))
+    pos = {p["id"]: p for p in acc["open"] + acc["closed"]}
+    out = []
+    for x in log:
+        y = dict(x)
+        p = pos.get(x.get("position_id"))
+        if p:
+            y["trade"] = {"status": p["status"], "pnl_usd": p.get("pnl_usd"), "open_pnl_usd": p.get("open_pnl_usd"),
+                          "entry": p["entry"], "exit_reason": p.get("exit_reason"), "stage": p.get("stage")}
+        out.append(y)
+    return {"signals": out, "stats": _sl.stats(log), "count": len(out)}
+
+
+@app.post("/api/signals/{sig_id}/enter")
+async def signal_enter(sig_id: str, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
+    sig, pos = _signal_entry(sig_id)
+    return {"ok": True, "signal": sig, "position": pos}
+
+
+@app.post("/api/signals/{sig_id}/skip")
+async def signal_skip(sig_id: str, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
+    return {"ok": True, "signal": _signal_skip(sig_id)}
+
+
+def _webhook_secret():
+    return _hashlib.sha256(("tg-webhook|" + (TELEGRAM_BOT_TOKEN or "")).encode()).hexdigest()[:32]
+
+
+@app.post("/api/telegram/setup")
+async def telegram_setup(request: Request, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    """Connect the Enter / Skip buttons: tells Telegram where to send button taps."""
+    _admin(x_admin_password)
+    if not TELEGRAM_BOT_TOKEN: raise HTTPException(400, "Telegram bot is not configured")
+    base = f"https://{request.headers.get('x-forwarded-host') or request.headers.get('host')}"
+    r = _tg("setWebhook", url=f"{base}/api/telegram/webhook", secret_token=_webhook_secret(),
+            allowed_updates='["callback_query"]', drop_pending_updates="true")
+    return {"ok": bool(r and r.get("ok")), "telegram": r}
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(request: Request):
+    if request.headers.get("x-telegram-bot-api-secret-token") != _webhook_secret():
+        raise HTTPException(401, "bad secret")
+    upd = await request.json()
+    cq = upd.get("callback_query") or {}
+    data = cq.get("data") or ""; msg = cq.get("message") or {}
+    chat = str((msg.get("chat") or {}).get("id", ""))
+    if not cq or (TELEGRAM_CHAT_ID and chat != str(TELEGRAM_CHAT_ID)):
+        return {"ok": True}
+    kind, _, sig_id = data.partition(":")
+    try:
+        if kind == "e":
+            sig, pos = _signal_entry(sig_id)
+            text = (f"✅ Entered {pos['symbol']} at {pos['entry']:.8g}" if pos["status"] == "open"
+                    else f"🕓 Limit order placed for {pos['symbol']} at {pos['entry']:.8g}")
+            _tg("answerCallbackQuery", callback_query_id=cq["id"], text=text)
+            _tg("sendMessage", chat_id=chat, reply_to_message_id=msg.get("message_id"),
+                text=f"{text}\nStop {pos['stop']:.8g} • targets {' / '.join(f'{t:.8g}' for t in pos['targets'])}\nRisk ${pos['risk_usd']:.2f} • size ${pos['value_usd']:.2f}\n💰 Follow it in the Paper account tab.")
+        elif kind == "s":
+            _signal_skip(sig_id)
+            _tg("answerCallbackQuery", callback_query_id=cq["id"], text="Skipped — the result will still appear in Signal history")
+        _tg("editMessageReplyMarkup", chat_id=chat, message_id=msg.get("message_id"), reply_markup='{"inline_keyboard":[]}')
+    except HTTPException as e:
+        _tg("answerCallbackQuery", callback_query_id=cq.get("id"), text=str(e.detail)[:190], show_alert="true")
+    return {"ok": True}

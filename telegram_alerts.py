@@ -10,10 +10,15 @@ except Exception:
 STATE_KEY="trade_hhj_alert_state_v1"
 
 
-def send_message(text):
+def send_message(text, buttons=None):
+    """buttons: optional [[(label, callback_data), ...], ...] shown under the message."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:return False
     try:
-        r=requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",data={"chat_id":TELEGRAM_CHAT_ID,"text":text,"disable_web_page_preview":True},timeout=10)
+        data={"chat_id":TELEGRAM_CHAT_ID,"text":text,"disable_web_page_preview":True}
+        if buttons:
+            import json as _json
+            data["reply_markup"]=_json.dumps({"inline_keyboard":[[{"text":t,"callback_data":d} for t,d in row] for row in buttons]})
+        r=requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",data=data,timeout=10)
         r.raise_for_status(); return True
     except Exception as e:
         print(f"[telegram] {e}"); return False
@@ -42,3 +47,13 @@ def alert_signals(results,timeframe,enabled=True):
         if send_message(text):state[key]=now;changed=True;sent+=1
     if changed:set_json(STATE_KEY,state)
     return {"sent":sent,"skipped":skipped,"configured":True,"enabled":True}
+
+
+def telegram_api(method, **params):
+    """Small helper for webhook replies (answerCallbackQuery, editMessageReplyMarkup, setWebhook...)."""
+    if not TELEGRAM_BOT_TOKEN: return None
+    try:
+        r=requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/{method}",data=params,timeout=10)
+        return r.json()
+    except Exception as e:
+        print(f"[telegram] {e}"); return None

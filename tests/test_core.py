@@ -485,3 +485,45 @@ def test_paper_kdrx_market_keeps_his_distances():
     pos = paper.open_position(acc, "POLYXUSDT", 0.0222, 0.02152, [0.0227, 0.02355, 0.02423], 1_000_000,
                               source="kdrx", kind="market", market_price=0.0224, his_entry=0.0222)
     assert abs(pos["entry"] - 0.0224) < 1e-12 and abs(pos["stop"] - (0.02152 + 0.0002)) < 1e-12
+
+
+# ---- Signal history + enter from a signal ----
+import signals_log
+
+
+def test_signal_log_results_after_1h_4h_24h():
+    r = {"symbol": "X", "setup_type": "TWO_GREEN", "signal_time": 1, "price": 100.0, "status": "SIGNAL", "reasons": ["a"]}
+    log = []; e = signals_log.make(r, "1h", 1_000_000.0); signals_log.add(log, [e])
+    t0 = 1_000_000 * 1000
+    cs = [{"open_time": t0 + k * 3_600_000, "close_time": t0 + (k + 1) * 3_600_000 - 1, "open": 100 + k, "high": 101 + k, "low": 99 + k - 2,
+           "close": 100 + k + 1} for k in range(26)]
+    signals_log.update_results(log, lambda s, n: cs, 1_000_000 + 26 * 3600)
+    res = log[0]["result"]
+    assert res["chg_1h"] == 1.0 and res["chg_4h"] == 4.0 and res["chg_24h"] == 24.0 and res["done"] is True
+    assert signals_log.stats(log)[0]["up_after_24h"] == 1.0
+
+
+def test_enter_signal_without_plan_uses_default_stop():
+    acc = _acc()
+    sig = {"symbol": "XUSDT", "strategy": "EMA200_CROSS", "tf": "1h", "plan": None}
+    pos = paper.open_from_signal(acc, sig, 50.0, 1_000_000)
+    assert abs(pos["stop"] - 48.5) < 1e-9 and [round(t, 6) for t in pos["targets"]] == [51.5, 53.0, 54.5] and abs(pos["risk_usd"] - 10) < 1e-6
+
+
+def test_enter_signal_with_plan_keeps_levels_or_limit():
+    acc = _acc()
+    sig = {"symbol": "XUSDT", "strategy": "KDRX_V3", "tf": "4h",
+           "plan": {"entry_type": "LIMIT (FVG midpoint)", "entry": 99.0, "stop": 97.0, "tp1": 103.0, "tp2": None, "tp3": None}}
+    pos = paper.open_from_signal(acc, sig, 100.0, 1_000_000)
+    assert pos["status"] == "pending" and pos["entry"] == 99.0
+
+
+def test_auto_scan_logs_signals_and_adds_enter_skip_buttons():
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["TWO_GREEN:1h"]})
+    sent = []
+    def sender(text, buttons=None): sent.append((text, buttons)); return True
+    run_auto_scan([f"C{i}USDT" for i in range(5)], get, put, sender, True, _fake_scan_factory({"C1USDT"}),
+                  liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    log = store[signals_log.KEY]
+    assert len(log) == 1 and log[0]["symbol"] == "C1USDT" and log[0]["decision"] == "waiting"
+    assert sent[0][1][0][0][1] == f"e:{log[0]['id']}" and sent[0][1][0][1][1] == f"s:{log[0]['id']}"

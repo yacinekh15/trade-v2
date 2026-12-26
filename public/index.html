@@ -74,7 +74,7 @@ tbody tr:nth-child(even){background:#0c1219}tr.click{cursor:pointer}tr.click:hov
 </style></head>
 <body>
 <header class="top"><div class="topin"><div class="logo"><div class="mark">📡</div><div><div class="brand">TRADE·HHJ</div><div class="sub">Binance Spot • always-on scanner • manual decision support</div></div></div><div class="pills"><span class="pill hide-m" id="serverPill">Server scan: checking…</span><span class="pill" id="tgPill">Telegram: …</span><span id="online" class="pill ok status">● ONLINE</span></div></div>
-<nav class="tabs" id="tabs"><button class="tab on" data-page="live">🔔 Live signals<span class="count" id="liveCount" style="display:none">0</span></button><button class="tab" data-page="scanner">🔍 Scanner</button><button class="tab" data-page="auto">🛰️ Auto Scan</button><button class="tab" data-page="results">📈 Results</button><button class="tab" data-page="paper">💰 Paper account</button><button class="tab" data-page="help">❓ Help</button></nav></header>
+<nav class="tabs" id="tabs"><button class="tab on" data-page="live">🔔 Live signals<span class="count" id="liveCount" style="display:none">0</span></button><button class="tab" data-page="scanner">🔍 Scanner</button><button class="tab" data-page="auto">🛰️ Auto Scan</button><button class="tab" data-page="results">📈 Results</button><button class="tab" data-page="signals">📜 Signals</button><button class="tab" data-page="paper">💰 Paper account</button><button class="tab" data-page="help">❓ Help</button></nav></header>
 <main class="wrap">
 <div id="moodBanner" class="panel" style="display:none;margin-top:0;padding:10px 14px"></div>
 <!-- LIVE -->
@@ -110,6 +110,14 @@ tbody tr:nth-child(even){background:#0c1219}tr.click{cursor:pointer}tr.click:hov
 <section class="panel"><b>Open & pending</b><div class="table"><table style="min-width:900px"><thead><tr><th>Coin</th><th>Strategy</th><th>TF</th><th>Status</th><th>Entry</th><th>Stop</th><th>Target</th><th>Signal</th><th>Now</th></tr></thead><tbody id="rsActive"></tbody></table><div class="empty" id="rsActiveEmpty">Nothing open.</div></div></section>
 <section class="panel"><b>Recently closed</b><div class="table"><table style="min-width:900px"><thead><tr><th>Coin</th><th>Strategy</th><th>TF</th><th>Result</th><th>Return</th><th>R</th><th>Reason</th><th>Closed</th></tr></thead><tbody id="rsClosed"></tbody></table><div class="empty" id="rsClosedEmpty">Nothing closed yet.</div></div></section>
 </section>
+<!-- SIGNAL HISTORY -->
+<section class="page" id="page-signals">
+<h2 class="pt">📜 Signal history</h2><p class="lead">Every signal your server scanner found, your decision, and what the price did after it. <b>Enter</b> opens a paper trade at the current price (with the signal's own stop & targets, or your default stop). You can also tap <b>💰 Enter / ❌ Skip</b> under the Telegram alert.</p>
+<section class="panel"><div class="toolbar"><div class="toolbar-title"><b>How each strategy's signals did</b><div class="section-subtitle">Price 24 hours after the signal, all signals (entered or not).</div></div><button class="btn" id="sgTg">🔔 Connect Telegram buttons</button></div><span class="muted" id="sgTgMsg"></span>
+<div class="table"><table style="min-width:700px"><thead><tr><th>Strategy</th><th>TF</th><th>Signals (24h passed)</th><th>Higher after 24h</th><th>Average 24h</th><th>Median 24h</th></tr></thead><tbody id="sgStats"></tbody></table><div class="empty" id="sgStatsEmpty">Results appear 24 hours after the first signals.</div></div></section>
+<section class="panel"><div class="toolbar"><div class="toolbar-title"><b>All signals</b><div class="section-subtitle" id="sgCount"></div></div><div class="controls"><input class="select" id="sgSearch" type="search" placeholder="Search coin or strategy…"><select class="select" id="sgDec"><option value="">All decisions</option><option value="waiting">Waiting for you</option><option value="entered">Entered</option><option value="skipped">Skipped</option></select><button class="btn" id="sgRefresh">↻ Refresh</button></div></div>
+<div class="table"><table style="min-width:1250px"><thead><tr><th>Time</th><th>Coin</th><th>Strategy</th><th>TF</th><th>Price</th><th>After 1h</th><th>After 4h</th><th>After 24h</th><th>Best / worst 24h</th><th>Your decision</th><th>Your trade</th></tr></thead><tbody id="sgRows"></tbody></table><div class="empty" id="sgEmpty">No signals yet. They appear here as soon as the server scanner finds one.</div></div></section>
+</section>
 <!-- PAPER TRADES -->
 <section class="page" id="page-paper">
 <h2 class="pt">💰 Paper account</h2><p class="lead">Trade with pretend money on real Binance prices. <b>You decide</b>: paste a KDRX signal, type your own trade, or press <b>Paper trade</b> on any scanner signal. Each trade risks a fixed % of your balance; half is sold at TP1 and the stop moves to entry; fees included.</p>
@@ -125,7 +133,7 @@ tbody tr:nth-child(even){background:#0c1219}tr.click{cursor:pointer}tr.click:hov
 <section class="panel"><div class="toolbar"><div class="toolbar-title"><b>Open positions</b><div class="section-subtitle">Prices are checked every minute by the server. Close any trade yourself at the current price.</div></div><button class="btn" id="paRefresh">↻ Refresh</button></div>
 <div class="table"><table style="min-width:1000px"><thead><tr><th>Coin</th><th>From</th><th>Status</th><th>Entry</th><th>Stop</th><th>Targets</th><th>Size</th><th>Risk</th><th>P/L now</th><th>Opened</th><th></th></tr></thead><tbody id="paOpenRows"></tbody></table><div class="empty" id="paOpenEmpty">No open trades.</div></div></section>
 <section class="panel"><b>History</b><div class="table"><table style="min-width:950px"><thead><tr><th>Coin</th><th>From</th><th>Result</th><th>P/L</th><th>Return</th><th>How it ended</th><th>Opened</th><th>Closed</th><th>Steps</th></tr></thead><tbody id="paHist"></tbody></table><div class="empty" id="paHistEmpty">No closed trades yet.</div></div></section>
-<section class="panel"><b>⚙️ Account settings</b><div class="kv" style="margin-top:8px;grid-template-columns:repeat(3,1fr)"><div>Starting balance ($)<br><input class="select" id="sBal" type="number" step="any" style="width:100%"></div><div>Risk per trade (% of balance)<br><input class="select" id="sRisk" type="number" step="0.1" style="width:100%"></div><div>Time stop (hours, 0 = none)<br><input class="select" id="sTime" type="number" step="1" style="width:100%"></div></div>
+<section class="panel"><b>⚙️ Account settings</b><div class="kv" style="margin-top:8px;grid-template-columns:repeat(3,1fr)"><div>Starting balance ($)<br><input class="select" id="sBal" type="number" step="any" style="width:100%"></div><div>Risk per trade (% of balance)<br><input class="select" id="sRisk" type="number" step="0.1" style="width:100%"></div><div>Time stop (hours, 0 = none)<br><input class="select" id="sTime" type="number" step="1" style="width:100%"></div><div>Default stop for signals without one (%)<br><input class="select" id="sDef" type="number" step="0.1" style="width:100%"></div></div>
 <div class="section-subtitle" style="margin-top:10px">Auto-open new signals from (optional — leave all unticked to stay fully in control):</div><div class="chips" id="sAuto" style="margin-top:6px"></div>
 <div class="controls" style="margin-top:10px"><button class="btn primary" id="sSave">💾 Save settings</button><button class="btn" id="sReset" style="border-color:#6b2a2a;color:var(--red)">Reset account</button><span class="muted" id="sMsg"></span></div></section>
 </section>
@@ -208,8 +216,8 @@ loadAS();setInterval(statusAS,30000);
 </script>
 <script>/* ---- Trade-Claude: tabs, Live page, header status, paper trades ---- */
 (function(){
-const pages=['live','scanner','auto','results','paper','help'];
-function show(p){if(!pages.includes(p))p='live';document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.page===p));document.querySelectorAll('.page').forEach(s=>s.classList.toggle('on',s.id==='page-'+p));try{localStorage.setItem('tc_tab',p)}catch(e){}if(location.hash!=='#'+p)history.replaceState(null,'','#'+p);if(p==='paper'&&window.loadPaperAccount)window.loadPaperAccount();if(p==='results'&&window.loadResults)window.loadResults();if(p==='live')loadLive();}
+const pages=['live','scanner','auto','results','signals','paper','help'];
+function show(p){if(!pages.includes(p))p='live';document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.page===p));document.querySelectorAll('.page').forEach(s=>s.classList.toggle('on',s.id==='page-'+p));try{localStorage.setItem('tc_tab',p)}catch(e){}if(location.hash!=='#'+p)history.replaceState(null,'','#'+p);if(p==='paper'&&window.loadPaperAccount)window.loadPaperAccount();if(p==='signals'&&window.loadSignals)window.loadSignals();if(p==='results'&&window.loadResults)window.loadResults();if(p==='live')loadLive();}
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(t.dataset.page));
 document.querySelectorAll('[data-go]').forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.go)});
 let live=[],liveFilter='ALL';
@@ -257,7 +265,7 @@ $('rsRefresh').onclick=loadResults;if(document.querySelector('#page-results.on')
 </script><script>
 /* admin password (only when ADMIN_PASSWORD is set in Vercel) + market mood banner */
 (function(){
-const PROTECTED=['/api/settings/telegram','/api/auto-scan/settings','/api/paper-trades','/api/paper/open','/api/paper/close','/api/paper/settings','/api/paper/reset'];const _f=window.fetch.bind(window);
+const PROTECTED=['/api/settings/telegram','/api/auto-scan/settings','/api/paper-trades','/api/paper/open','/api/paper/close','/api/paper/settings','/api/paper/reset','/api/signals/','/api/telegram/setup'];const _f=window.fetch.bind(window);
 window.fetch=async function(url,opt={}){const u=String(url);const m=(opt.method||'GET').toUpperCase();
  if(m==='POST'&&PROTECTED.some(p=>u.startsWith(p))){let pw='';try{pw=localStorage.getItem('hhj_admin')||''}catch(e){}
   opt={...opt,headers:{...(opt.headers||{}),'X-Admin-Password':pw}};let r=await _f(url,opt);
@@ -283,7 +291,7 @@ function render(){let s=PA.summary;$('paBal').textContent=usd(s.balance);$('paEq
  let o=PA.open||[];$('paOpenRows').innerHTML=o.map(p=>`<tr><td><b>${esc(p.symbol)}</b></td><td>${esc(lab(p.source))}</td><td>${p.status==='open'?'<span class="badge watch">OPEN</span>':'<span class="badge no">WAITING FILL</span>'}</td><td>${fp(p.entry)}</td><td>${fp(p.sl)}${p.stage?' <span class="muted">(entry)</span>':''}</td><td>${p.targets.map((t,i)=>(i<p.stage?'✅ ':'')+fp(t)).join('<br>')}</td><td>${usd(p.value_usd)}</td><td>${usd(p.risk_usd)}</td><td>${p.status==='open'?sgn(p.open_pnl_usd):'—'}</td><td>${tm(p.opened_at)}</td><td><button class="btn" data-close="${esc(p.id)}">${p.status==='open'?'Close now':'Cancel'}</button></td></tr>`).join('');$('paOpenEmpty').style.display=o.length?'none':'block';
  document.querySelectorAll('[data-close]').forEach(b=>b.onclick=async()=>{if(!confirm('Close this paper trade at the current price?'))return;let r=await fetch('/api/paper/close/'+encodeURIComponent(b.dataset.close),{method:'POST'});let j=await r.json().catch(()=>({}));if(!r.ok)alert(j.detail||'Could not close');load()});
  let c=(PA.closed||[]).filter(p=>p.status==='closed');$('paHist').innerHTML=c.map(p=>`<tr><td><b>${esc(p.symbol)}</b></td><td>${esc(lab(p.source))}</td><td>${p.pnl_usd>0?'<span class="badge signal">WIN</span>':'<span class="badge error">LOSS</span>'}</td><td>${sgn(p.pnl_usd)}</td><td>${p.ret_pct>0?'+':''}${p.ret_pct}%</td><td class="muted">${esc(p.exit_reason||'')}</td><td>${tm(p.opened_at)}</td><td>${tm(p.closed_at)}</td><td class="muted" style="max-width:340px">${(p.events||[]).map(e=>esc(e.text)).join('<br>')}</td></tr>`).join('');$('paHistEmpty').style.display=c.length?'none':'block';
- let st=PA.settings;if(document.activeElement.tagName!=='INPUT'){$('sBal').value=st.start_balance;$('sRisk').value=st.risk_pct;$('sTime').value=st.time_stop_hours}
+ let st=PA.settings;if(document.activeElement.tagName!=='INPUT'){$('sBal').value=st.start_balance;$('sRisk').value=st.risk_pct;$('sTime').value=st.time_stop_hours;$('sDef').value=st.default_stop_pct??3}
  let autos=['KDRX_V2','KDRX_V3','KDRX_CLONE','PUMP_EARLY'];$('sAuto').innerHTML=autos.map(k=>`<label class="chip ${st.auto_strategies.includes(k)?'on':''}"><input type="checkbox" data-auto="${k}" ${st.auto_strategies.includes(k)?'checked':''} style="display:none">${esc(lab(k))}</label>`).join('');
  document.querySelectorAll('[data-auto]').forEach(c=>c.onchange=()=>c.parentElement.classList.toggle('on',c.checked));}
 async function load(){try{PA=await (await fetch('/api/paper')).json();render()}catch(e){$('paOpenEmpty').textContent='Paper account unavailable.'}}
@@ -301,10 +309,32 @@ $('mOpen').onclick=async()=>{let n=id=>parseFloat($(id).value);let tps=['mTp1','
  let body={symbol:$('mSym').value.trim(),entry:e>0?e:null,stop:n('mStop'),targets:tps,at_market:!(e>0),source:'manual'};
  if(!body.symbol||!(body.stop>0)||!tps.length){$('mMsg').textContent='Fill coin, stop and at least TP1.';return}
  let r=await fetch('/api/paper/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let j=await r.json().catch(()=>({}));$('mMsg').textContent=r.ok?'✅ Opened.':(j.detail||'Could not open');if(r.ok)load()};
-$('sSave').onclick=async()=>{let body={start_balance:parseFloat($('sBal').value),risk_pct:parseFloat($('sRisk').value),time_stop_hours:parseFloat($('sTime').value)||0,auto_strategies:[...document.querySelectorAll('[data-auto]:checked')].map(c=>c.dataset.auto)};
+$('sSave').onclick=async()=>{let body={start_balance:parseFloat($('sBal').value),risk_pct:parseFloat($('sRisk').value),time_stop_hours:parseFloat($('sTime').value)||0,default_stop_pct:parseFloat($('sDef').value)||3,auto_strategies:[...document.querySelectorAll('[data-auto]:checked')].map(c=>c.dataset.auto)};
  let r=await fetch('/api/paper/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let j=await r.json().catch(()=>({}));$('sMsg').textContent=r.ok?'Saved ✓':(j.detail||'Could not save');if(r.ok)load()};
 $('sReset').onclick=async()=>{if(!confirm('Reset the paper account? All paper trades and history are deleted (settings are kept).'))return;let r=await fetch('/api/paper/reset',{method:'POST'});$('sMsg').textContent=r.ok?'Account reset.':'Could not reset';load()};
 setInterval(()=>{if(document.querySelector('#page-paper.on'))load()},60000);
 if(document.querySelector('#page-paper.on'))load();
+})();
+</script><script>
+/* ---- Signal history ---- */
+(function(){
+let SG=null;const lab=k=>STRATS.find(x=>x[0]===k)?.[1]?.split(' — ')[0]||k;
+const pc=v=>v==null?'<span class="muted">…</span>':`<span style="color:${v>0?'var(--green)':v<0?'var(--red)':'inherit'}">${v>0?'+':''}${v.toFixed(2)}%</span>`;
+const usd=v=>v==null?'—':`<span style="color:${v>0?'var(--green)':v<0?'var(--red)':'inherit'}">${v>0?'+':v<0?'-':''}$${Math.abs(v).toFixed(2)}</span>`;
+function render(){let q=($('sgSearch').value||'').toLowerCase(),d=$('sgDec').value;let all=SG.signals||[];
+ let list=all.filter(x=>(!d||x.decision===d)&&(!q||[x.symbol,x.strategy,lab(x.strategy)].some(v=>String(v).toLowerCase().includes(q))));
+ $('sgCount').textContent=`${all.length} signals • ${all.filter(x=>x.decision==='waiting').length} waiting • ${all.filter(x=>x.decision==='entered').length} entered • ${all.filter(x=>x.decision==='skipped').length} skipped`;
+ let now=Date.now()/1000;
+ $('sgRows').innerHTML=list.map(x=>{let r=x.result||{};let dec=x.decision==='waiting'?(now-x.t<86400?`<button class="btn primary" data-enter="${x.id}">💰 Enter</button> <button class="btn" data-skip="${x.id}">Skip</button>`:'<span class="muted">expired</span>'):x.decision==='entered'?'<span class="badge signal">ENTERED</span>':'<span class="badge no">SKIPPED</span>';
+  let tr=x.trade?(x.trade.status==='closed'?`${usd(x.trade.pnl_usd)} <span class="muted">${esc(x.trade.exit_reason||'')}</span>`:x.trade.status==='open'?`open ${usd(x.trade.open_pnl_usd)}`:esc(x.trade.status)):'—';
+  return `<tr><td>${time(x.t)}</td><td><b>${esc(x.symbol)}</b></td><td>${esc(lab(x.strategy))}</td><td>${esc(x.tf)}</td><td>${fp(x.price)}</td><td>${pc(r.chg_1h)}</td><td>${pc(r.chg_4h)}</td><td>${pc(r.chg_24h)}</td><td>${r.best_24h!=null?pc(r.best_24h)+' / '+pc(r.worst_24h):'<span class="muted">…</span>'}</td><td>${dec}</td><td>${tr}</td></tr>`}).join('');
+ $('sgEmpty').style.display=list.length?'none':'block';
+ let st=SG.stats||[];$('sgStats').innerHTML=st.map(s=>`<tr><td><b>${esc(lab(s.strategy))}</b></td><td>${esc(s.tf)}</td><td>${s.signals}</td><td>${(s.up_after_24h*100).toFixed(0)}%</td><td>${pc(s.avg_24h)}</td><td>${pc(s.median_24h)}</td></tr>`).join('');$('sgStatsEmpty').style.display=st.length?'none':'block';
+ document.querySelectorAll('[data-enter]').forEach(b=>b.onclick=async()=>{b.disabled=true;let r=await fetch('/api/signals/'+b.dataset.enter+'/enter',{method:'POST'});let j=await r.json().catch(()=>({}));if(r.ok){alert(`✅ Paper trade opened on ${j.position.symbol} at ${fp(j.position.entry)} — risk $${j.position.risk_usd}`)}else{alert(j.detail||'Could not enter');b.disabled=false}load()});
+ document.querySelectorAll('[data-skip]').forEach(b=>b.onclick=async()=>{await fetch('/api/signals/'+b.dataset.skip+'/skip',{method:'POST'});load()});}
+async function load(){try{SG=await (await fetch('/api/signals')).json();render()}catch(e){$('sgEmpty').textContent='Signal history unavailable.'}}
+window.loadSignals=load;$('sgRefresh').onclick=load;$('sgSearch').oninput=()=>SG&&render();$('sgDec').onchange=()=>SG&&render();
+$('sgTg').onclick=async()=>{let r=await fetch('/api/telegram/setup',{method:'POST'});let j=await r.json().catch(()=>({}));$('sgTgMsg').textContent=r.ok&&j.ok?'✅ Telegram buttons connected — tap 💰 Enter / ❌ Skip under new alerts.':'Could not connect: '+(j.detail||JSON.stringify(j.telegram||j).slice(0,120))};
+setInterval(()=>{if(document.querySelector('#page-signals.on'))load()},60000);if(document.querySelector('#page-signals.on'))load();
 })();
 </script></body></html>
