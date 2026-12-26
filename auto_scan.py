@@ -91,6 +91,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
 
     if not settings["enabled"]:
         state["active"] = {}                     # start fresh next time it is turned on
+        state["seeded_jobs"] = []                # first pass after switching on only records current matches
         set_json(STATE_KEY, state)
         return {"ok": True, "enabled": False, "message": "Server Auto Scan is OFF on the website."}
     jobs = parse_jobs(settings["jobs"])
@@ -100,6 +101,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
 
     send_tg = settings["telegram"] and telegram_configured
     wanted = {f"{s}|{t}" for s, t in jobs}
+    # a job's first full pass (newly ticked, or Auto Scan just switched on) only records coins that
+    # already match: no alert and no tracked trade, so only genuinely new signals count
+    seeded_raw = state.get("seeded_jobs")
+    seeded = set(wanted) if seeded_raw is None else (set(seeded_raw) & wanted)
     active = {k: v for k, v in (state.get("active") or {}).items() if k.rsplit("|", 1)[0] in wanted}
     # Liquidity first (one Binance call), then scan only the eligible coins.
     # Usually all eligible coins fit in one call, so every timer call checks every coin.
@@ -135,7 +140,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             seen_keys.add(key)
             fresh_results[key] = r
             if r.get("signal"):
-                if key not in active:
+                if key not in active and f"{r['setup_type']}|{tf}" not in seeded:
+                    active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
+                                   "score": r.get("score"), "seeded": True}
+                elif key not in active:
                     active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
                                    "score": r.get("score")}
                     new_signals.append(f"{r['symbol']} {r['setup_type']} {tf}")
@@ -163,6 +171,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         "last_run": now,
         "last_sweep_done": now if sweep_done else state.get("last_sweep_done"),
         "calls": int(state.get("calls", 0)) + 1,
+        "seeded_jobs": sorted(seeded | wanted) if sweep_done else sorted(seeded),
         "eligible_coins": len(universe),
         "last_report": report,
     })

@@ -90,11 +90,21 @@ def evaluate(rec, candles):
     return rec
 
 
+def _no_overlap(closed):
+    """One trade per strategy/timeframe/coin at a time (same rule as the backtest): a trade filled while an
+    earlier one on the same coin was still open is left out of the statistics."""
+    keep, last_close = [], {}
+    for r in sorted((r for r in closed if r.get("status") == "closed"), key=lambda r: r.get("filled_at") or 0):
+        k = (r["strategy"], r["tf"], r["symbol"])
+        if (r.get("filled_at") or 0) <= last_close.get(k, -1):
+            continue
+        keep.append(r); last_close[k] = r.get("closed_at") or 0
+    return keep
+
+
 def stats(closed):
     out = {}
-    for r in closed:
-        if r.get("status") != "closed":
-            continue
+    for r in _no_overlap(closed):
         k = f"{r['strategy']}|{r['tf']}"
         out.setdefault(k, []).append(r)
     res = []
@@ -153,7 +163,9 @@ def update(get_json, set_json, fetch_candles, new_results=(), now=None, max_fetc
     added = 0
     for r, tf in new_results:
         rec = make_record(r, tf, now)
-        if rec and rec["id"] not in active and rec["id"] not in known:
+        busy = rec and any(a["strategy"] == rec["strategy"] and a["tf"] == rec["tf"] and a["symbol"] == rec["symbol"]
+                           for a in active.values())
+        if rec and not busy and rec["id"] not in active and rec["id"] not in known:
             if context:
                 rec["context"] = dict(context)
             active[rec["id"]] = rec; added += 1

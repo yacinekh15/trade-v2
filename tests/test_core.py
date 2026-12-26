@@ -327,6 +327,36 @@ def test_market_mood_levels():
 
 
 def test_weekly_summary_text():
-    closed = [{"status": "closed", "strategy": "KDRX_V3", "tf": "4h", "ret_pct": 2.0, "r_multiple": 1.0, "closed_at": 9_000_000}]
+    closed = [{"status": "closed", "strategy": "KDRX_V3", "tf": "4h", "symbol": "X", "filled_at": 8_000_000, "ret_pct": 2.0, "r_multiple": 1.0, "closed_at": 9_000_000}]
     txt = tracker.weekly_summary(closed, now=10_000)
     assert "KDRX V3 4h: 1 trades" in txt
+
+
+def test_new_job_first_pass_only_seeds_no_alerts():
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["KDRX_V2:1h"]})
+    store[STATE_KEY] = {"seeded_jobs": ["KDRX_V2|1h"]}
+    coins = [f"C{i}USDT" for i in range(10)]
+    sent = []
+    store[SETTINGS_KEY]["jobs"] = ["KDRX_V2:1h", "KDRX_CLONE:1h"]        # user ticks a new strategy
+    r1 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, _fake_scan_factory({"C1USDT"}),
+                       liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert r1["new_signals"] == ["C1USDT KDRX_V2 1h"]                     # clone only seeded
+    r2 = run_auto_scan(coins, get, put, lambda m: sent.append(m) or True, True, _fake_scan_factory({"C1USDT", "C2USDT"}),
+                       liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert sorted(r2["new_signals"]) == ["C2USDT KDRX_CLONE 1h", "C2USDT KDRX_V2 1h"]
+
+
+def test_tracker_one_trade_per_coin_and_stats_skip_overlaps():
+    store = {}
+    get = lambda k, d=None: store.get(k, d); put = lambda k, v: store.__setitem__(k, v)
+    def sig(t):
+        return {"symbol": "X", "setup_type": "KDRX_V3", "signal_time": t, "price": 100,
+                "trade_plan": {"entry_type": "LIMIT", "entry": 99.0, "stop": 97.0, "tp1": 103.0, "exits": "single", "limit_valid_candles": 3}}
+    tracker.update(get, put, lambda s, tf, n: [], [(sig(3_599_999), "1h")], now=1)
+    tracker.update(get, put, lambda s, tf, n: [], [(sig(7_199_999), "1h")], now=2)
+    assert len(store[tracker.KEY]["active"]) == 1
+    closed = [dict(strategy="A", tf="1h", symbol="X", status="closed", filled_at=1, closed_at=10, ret_pct=-2.8, r_multiple=-1),
+              dict(strategy="A", tf="1h", symbol="X", status="closed", filled_at=5, closed_at=10, ret_pct=-2.8, r_multiple=-1),
+              dict(strategy="A", tf="1h", symbol="X", status="closed", filled_at=11, closed_at=20, ret_pct=3.0, r_multiple=1)]
+    s = tracker.stats(closed)[0]
+    assert s["trades"] == 2 and s["win_rate"] == 0.5
