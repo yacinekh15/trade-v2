@@ -79,6 +79,8 @@ def evaluate(rec, candles):
             reason = f"TP{stage}" if len(legs) > 1 else "target"; end = c; break
     risk_pct = (entry - stop) / entry * 100
     rec.update(filled_price=entry, filled_at=after[start]["open_time"], stage=stage)
+    if left > 1e-9 and rec.get("status") == "pending":
+        rec["status"] = "open"
     if left > 1e-9:
         rec.update(status="open", unrealized_pct=round(((after[-1]["close"] / entry - 1) * left + got) * 100, 3))
         return rec
@@ -106,16 +108,57 @@ def stats(closed):
     return sorted(res, key=lambda x: (x["strategy"], x["tf"]))
 
 
-def update(get_json, set_json, fetch_candles, new_results=(), now=None, max_fetch=40):
-    """Add new signals (list of (result, timeframe)) and re-check open/pending ones."""
+def _fmt(v):
+    return "—" if v is None else f"{v:.8g}"
+
+
+def event_message(old, new):
+    """Telegram text for a change in a tracked trade (None if nothing to report)."""
+    name = new["strategy"].replace("_", " ")
+    head = f"TRADE TRACKER • {name}\n{new['symbol']} | {new['tf']}"
+    if old.get("status") == "pending" and new.get("status") in ("open", "closed") and new.get("kind") == "limit":
+        txt = f"✅ Limit order filled at {_fmt(new.get('filled_price'))}\nStop {_fmt(new['stop'])} • target {_fmt(new['tp1'])}"
+        if new.get("status") == "open":
+            return f"{head}\n{txt}"
+    if new.get("status") == "cancelled" and old.get("status") != "cancelled":
+        return f"{head}\n⚪ Cancelled — {new.get('reason', '')}"
+    msgs = []
+    s_old, s_new = int(old.get("stage") or 0), int(new.get("stage") or 0)
+    multi = new.get("exits") in ("kdrx", "two")
+    for st in range(s_old + 1, s_new + 1):
+        if st == 1 and multi:
+            msgs.append(f"🎯 TP1 hit ({_fmt(new['tp1'])}) — sell half, move the stop to entry {_fmt(new.get('filled_price'))}. Trade is now risk-free.")
+        elif st == 1:
+            msgs.append(f"🎯 Target hit ({_fmt(new['tp1'])})")
+        else:
+            msgs.append(f"🎯 TP{st} hit ({_fmt(new.get('tp' + str(st)))})")
+    if new.get("status") == "closed" and old.get("status") != "closed":
+        r = new.get("reason", "")
+        icon = "🟢" if (new.get("ret_pct") or 0) > 0 else "🔴"
+        msgs.append(f"{icon} Closed: {r} • result {new.get('ret_pct'):+.2f}% ({new.get('r_multiple'):+.2f}R, after fees)")
+    if not msgs:
+        return None
+    return head + "\n" + "\n".join(msgs) + "\n\nPaper tracking — not financial advice."
+
+
+def update(get_json, set_json, fetch_candles, new_results=(), now=None, max_fetch=40, notify=None,
+           context=None, extra_records=()):
+    """Add new signals (list of (result, timeframe)) and prepared records, re-check open/pending ones.
+    notify(text) is called for trade events of our own strategies (not for KDRX_REAL)."""
     now = now or time.time()
     data = get_json(KEY, {}) or {}
     active = {r["id"]: r for r in data.get("active", [])}
     closed = data.get("closed", [])
+    known = {c["id"] for c in closed}
     added = 0
     for r, tf in new_results:
         rec = make_record(r, tf, now)
-        if rec and rec["id"] not in active and not any(c["id"] == rec["id"] for c in closed[-300:]):
+        if rec and rec["id"] not in active and rec["id"] not in known:
+            if context:
+                rec["context"] = dict(context)
+            active[rec["id"]] = rec; added += 1
+    for rec in extra_records:
+        if rec["id"] not in active and rec["id"] not in known:
             active[rec["id"]] = rec; added += 1
     checked = 0
     for rid, rec in sorted(active.items(), key=lambda kv: kv[1].get("last_check", 0))[:max_fetch]:
@@ -125,6 +168,13 @@ def update(get_json, set_json, fetch_candles, new_results=(), now=None, max_fetc
         except Exception:
             continue
         new = evaluate(rec, candles); new["last_check"] = now; checked += 1
+        if notify and rec.get("strategy") != "KDRX_REAL":
+            msg = event_message(rec, new)
+            if msg:
+                try:
+                    notify(msg)
+                except Exception:
+                    pass
         if new["status"] in ("closed", "cancelled"):
             closed.append(new); active.pop(rid, None)
         else:
@@ -132,3 +182,18 @@ def update(get_json, set_json, fetch_candles, new_results=(), now=None, max_fetc
     closed = closed[-MAX_CLOSED:]
     set_json(KEY, {"active": list(active.values()), "closed": closed, "updated": now})
     return {"added": added, "checked": checked, "active": len(active), "closed": len(closed)}
+
+
+def weekly_summary(closed, now=None, days=7):
+    now = now or time.time()
+    since_ms = (now - days * 86400) * 1000
+    recent = [r for r in closed if r.get("status") == "closed" and (r.get("closed_at") or 0) >= since_ms]
+    st = stats(recent)
+    if not st:
+        return "TRADE TRACKER • weekly summary\nNo trades closed this week."
+    lines = ["TRADE TRACKER • weekly summary (last 7 days, after fees)"]
+    for r in st:
+        pf = r["profit_factor"] if r["profit_factor"] is not None else "∞"
+        lines.append(f"• {r['strategy'].replace('_', ' ')} {r['tf']}: {r['trades']} trades, win {r['win_rate']*100:.0f}%, PF {pf}, {r['sum_r']:+.1f}R")
+    lines.append("\nForward-test rules: ≥60 trades, PF ≥ 1.3, every month profitable. Paper only until passed.")
+    return "\n".join(lines)

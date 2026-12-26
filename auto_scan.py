@@ -17,7 +17,14 @@ from config import CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT, TIMEFRAMES
 from scanner import run_scan
 from binance_data import liquidity_filter, get_klines
 import tracker
+import market_mood
+import kdrx_live
+from datetime import datetime, timezone
 TRACK_EVERY_SECONDS = 600
+SLOW_EVERY_SECONDS = 1800        # market mood + KDRX sync
+RESULTS_KEY = "autoscan:results:v1"
+RESULTS_SAVE_SECONDS = 180
+MAX_STORED_RESULTS = 500
 from strategy_engine import STRATEGIES
 
 STATE_KEY = "autoscan:state:v1"
@@ -76,7 +83,7 @@ def format_alert(r, timeframe):
 
 
 def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None,
-                  liquidity=liquidity_filter, fetch_candles=None):
+                  liquidity=liquidity_filter, fetch_candles=None, fetch_kdrx=None):
     now = time.time() if now is None else now
     settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
@@ -112,6 +119,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
 
     report, new_signals, sent, failed_tg = [], [], 0, 0
     to_track = []
+    fresh_results = {}
     for tf in sorted({t for _, t in jobs}, key=TIMEFRAMES.index):
         strategies = [s for s, t in jobs if t == tf]
         try:
@@ -125,6 +133,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                 continue
             key = f"{r['setup_type']}|{tf}|{r['symbol']}"
             seen_keys.add(key)
+            fresh_results[key] = r
             if r.get("signal"):
                 if key not in active:
                     active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
@@ -157,17 +166,59 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         "eligible_coins": len(universe),
         "last_report": report,
     })
+    fetch = fetch_candles or (lambda s, tf, n: get_klines(s, tf, n))
+    extras, mood_out = [], None
+    if now - float(state.get("last_slow", 0) or 0) >= SLOW_EVERY_SECONDS:
+        state["last_slow"] = now
+        try:                                     # market mood (warning banner + context for tracked trades)
+            mood_out = market_mood.compute(universe[:80], lambda s: fetch(s, "1d", 210), now)
+            if mood_out:
+                set_json(market_mood.KEY, mood_out)
+        except Exception as e:
+            mood_out = {"error": str(e)[:200]}
+        try:                                     # KDRX's own published signals, tracked at real prices
+            extras = (fetch_kdrx or kdrx_live.fetch_records)(now)
+        except Exception:
+            extras = []
+    mood = mood_out if (mood_out and "error" not in mood_out) else (get_json(market_mood.KEY, None) if to_track else None)
     # forward-test tracker: add new signals that have a trade plan, re-check open ones every 10 min
     track = None
-    if to_track or now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS:
+    if to_track or extras or now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS:
         try:
-            track = tracker.update(get_json, set_json, fetch_candles or (lambda s, tf, n: get_klines(s, tf, n)), to_track, now=now)
+            ctx = {"market_above_ema200_pct": mood.get("above_ema200_pct"), "market_level": mood.get("level")} if mood else None
+            track = tracker.update(get_json, set_json, fetch, to_track, now=now,
+                                   notify=send_message if send_tg else None, context=ctx, extra_records=extras)
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
             track = {"error": str(e)[:200]}
+    # weekly Telegram summary: Sunday from 18:00 UTC, once a week
+    dt = datetime.fromtimestamp(now, timezone.utc)
+    if send_tg and dt.weekday() == 6 and dt.hour >= 18 and now - float(state.get("last_weekly", 0) or 0) > 6 * 86400:
+        try:
+            if send_message(tracker.weekly_summary((get_json(tracker.KEY, {}) or {}).get("closed", []), now)):
+                state["last_weekly"] = now
+        except Exception:
+            pass
+    _save_live_results(get_json, set_json, state, fresh_results, wanted, eligible_set,
+                       full_universe=(cursor == 0 and sweep_done), force=bool(new_signals), now=now)
     set_json(STATE_KEY, state)
     return {"ok": True, "enabled": True, "tracker": track, "eligible_coins": len(universe), "total_coins": len(coins),
             "batch": f"{cursor + 1}-{cursor + len(batch)} of {len(universe)} eligible",
             "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
             "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,
             "active_signals": len(active)}
+
+
+def _save_live_results(get_json, set_json, state, fresh, wanted, eligible, full_universe, force, now):
+    """Keep the latest result of every coin/strategy/timeframe for the website's Live page."""
+    if not force and now - float(state.get("results_saved", 0) or 0) < RESULTS_SAVE_SECONDS:
+        return False
+    merged = {} if full_universe else (get_json(RESULTS_KEY, {}) or {}).get("results", {})
+    merged.update(fresh)
+    merged = {k: v for k, v in merged.items() if k.rsplit("|", 1)[0] in wanted and k.rsplit("|", 1)[1] in eligible}
+    if len(merged) > MAX_STORED_RESULTS:
+        keep = sorted(merged.items(), key=lambda kv: (not kv[1].get("signal"), -float(kv[1].get("score") or 0)))
+        merged = dict(keep[:MAX_STORED_RESULTS])
+    set_json(RESULTS_KEY, {"updated": now, "results": merged})
+    state["results_saved"] = now
+    return True

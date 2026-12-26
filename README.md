@@ -149,3 +149,16 @@ when a coin newly becomes a signal. Status: `/api/auto-scan/status`.
   0.05% slippage per side). Pass rules: >= 60 closed trades, PF >= 1.3, profitable in every month with
   >= 15 trades, still profitable without the best 2 coins. Paper only until a strategy passes.
 - Existing strategies are unchanged. Tick KDRX V3 (4h, 1h) and KDRX Clone in Server Auto Scan to track them.
+
+## Always-on upgrades (2026-12-26) — strategy logic unchanged
+- **New interface**: tabs (Live signals, Scanner, Auto Scan, Results, Paper trades, Help); Live page reads
+  the server's latest results (`/api/live`), no browser scanning needed.
+- **KDRX real signals**: every 30 min the server reads https://kdrx.online/vr.json and tracks each of KDRX's
+  published VIP trades at the price you could really get (next candle open), next to his claimed result.
+- **Trade-management Telegram alerts** from the tracker: limit filled, TP1 (sell half, stop to entry), TP2,
+  TP3, stopped, time stop, cancelled; **weekly summary** every Sunday from 18:00 UTC.
+- **Market mood** banner: % of tradeable coins above their daily EMA200/EMA50 (`/api/market-mood`), saved with
+  every tracked signal for later analysis.
+- **No double Telegram**: browser scans skip alerts the server auto scan already sends.
+- **ADMIN_PASSWORD** (optional Vercel env var): protects settings, Telegram switch and paper trades.
+- Removed the failing GitHub Actions schedule (cron-job.org calls `/api/auto-scan` every minute).

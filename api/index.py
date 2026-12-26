@@ -27,6 +27,21 @@ MEM_RESULTS={}
 def _auth(secret,header):
     if SCAN_SECRET and (header or secret)!=SCAN_SECRET: raise HTTPException(401,"Invalid scan secret")
 
+ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD","")
+def _admin(password):
+    """Protects settings when ADMIN_PASSWORD is set in Vercel (open when it is not set)."""
+    if ADMIN_PASSWORD and password!=ADMIN_PASSWORD: raise HTTPException(401,"Admin password required")
+
+def _server_covers(strategy,timeframe):
+    """True when the server auto scan already sends Telegram alerts for this strategy/timeframe."""
+    try:
+        from auto_scan import clean_settings as _cs, SETTINGS_KEY as _sk, STATE_KEY as _stk
+        st=_cs(get_json(_sk,None) or {}); state=get_json(_stk,{}) or {}
+        alive=time.time()-float(state.get("last_ping",0) or 0)<1200
+        return bool(st.get("enabled") and st.get("telegram") and alive and f"{strategy}:{timeframe}" in st.get("jobs",[]))
+    except Exception:
+        return False
+
 def _save(key,payload):
     MEM_RESULTS[key]=payload
     try:set_json(key,payload)
@@ -78,7 +93,8 @@ async def scan_batch(req: BatchRequest, secret: str = Query(""), x_scan_secret: 
     # fetch, and (for 5m) one 15m fetch shared by the VWAP strategy.
     a=run_scan(req.symbols, req.timeframe, req.strategy, CANDLE_LOOKBACK, LIQUIDITY_MIN_USDT)
     results=a["results"]; signals=a["signals"]
-    alerts=alert_signals(signals,req.timeframe,req.telegram)
+    tg_signals=[s for s in signals if not _server_covers(s.get("setup_type"),req.timeframe)] if req.telegram else signals
+    alerts=alert_signals(tg_signals,req.timeframe,req.telegram)
     return {"ok":True,"results":results,"signals":signals,"failed":a["failed"],"skipped":a["skipped"],"liquidity_error":a["liquidity_error"],"alerts":alerts}
 
 @app.get("/api/settings/telegram")
@@ -87,7 +103,8 @@ async def get_telegram_setting():
     return {"enabled":bool(_load("settings:telegram",{"enabled":default}).get("enabled",default)),"configured":bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)}
 
 @app.post("/api/settings/telegram")
-async def set_telegram_setting(setting: TelegramSetting):
+async def set_telegram_setting(setting: TelegramSetting, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
     _save("settings:telegram",{"enabled":setting.enabled})
     return {"ok":True,"enabled":setting.enabled,"configured":bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)}
 
@@ -118,6 +135,8 @@ async def kdrx_telegram_alert(alert: KdrxTelegramAlert):
     setting = _load("settings:telegram", {"enabled": TELEGRAM_ENABLED_DEFAULT}) or {}
     if not alert.enabled or not setting.get("enabled", TELEGRAM_ENABLED_DEFAULT):
         return {"ok": True, "sent": False, "reason": "Telegram disabled"}
+    if _server_covers("KDRX_V1", alert.timeframe):
+        return {"ok": True, "sent": False, "reason": "Server auto scan already alerts this strategy"}
     if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
         return {"ok": True, "sent": False, "reason": "Telegram not configured"}
     msg = (f"KDRX V1 • {alert.event_type}\n{alert.symbol} | {alert.timeframe}\n"
@@ -136,7 +155,8 @@ async def paper_trades():
     return {"trades": _load("paper_trades", []) or []}
 
 @app.post("/api/paper-trades")
-async def add_paper_trade(trade: PaperTrade):
+async def add_paper_trade(trade: PaperTrade, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
     rows=_load("paper_trades",[]) or []
     row={"id":int(time.time()*1000),**trade.model_dump(),"created_at":time.time(),"status":"OPEN"}
     rows.insert(0,row);_save("paper_trades",rows[:200])
@@ -181,7 +201,8 @@ async def auto_scan_get_settings():
             "telegram_configured": bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)}
 
 @app.post("/api/auto-scan/settings")
-async def auto_scan_set_settings(body: AutoScanSettings):
+async def auto_scan_set_settings(body: AutoScanSettings, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    _admin(x_admin_password)
     settings = clean_settings(body.model_dump() if hasattr(body, "model_dump") else body.dict())
     if body.jobs and not settings["jobs"]:
         raise HTTPException(400, "No valid strategy/timeframe selected")
@@ -214,4 +235,37 @@ async def tracker_results():
     return {"updated": data.get("updated"), "stats": _tr.stats(closed),
             "active": sorted(active, key=lambda r: -r.get("created", 0)),
             "closed": sorted(closed, key=lambda r: -(r.get("closed_at") or 0))[:300],
-            "cancelled": sum(1 for r in closed if r.get("status") == "cancelled")}
+            "cancelled": sum(1 for r in closed if r.get("status") == "cancelled"),
+            "kdrx_claimed": _kdrx_claimed(closed)}
+
+
+def _kdrx_claimed(closed):
+    """KDRX's own claimed results for the same published trades we tracked at real prices."""
+    rows = [r for r in closed if r.get("strategy") == "KDRX_REAL" and r.get("status") == "closed" and r.get("claimed_ret_pct") is not None]
+    if not rows:
+        return None
+    rets = [float(r["claimed_ret_pct"]) for r in rows]
+    g = sum(x for x in rets if x > 0); l = -sum(x for x in rets if x < 0)
+    return {"trades": len(rows), "win_rate": round(sum(1 for x in rets if x > 0) / len(rets), 3),
+            "profit_factor": round(g / l, 2) if l else None, "avg_pct": round(sum(rets) / len(rets), 3)}
+
+
+@app.get("/api/live")
+async def live_results():
+    """Latest server auto-scan results (Live page: no browser scanning needed)."""
+    from auto_scan import RESULTS_KEY
+    data = _fresh(RESULTS_KEY, {}) or {}
+    results = list((data.get("results") or {}).values())
+    results.sort(key=lambda r: (not r.get("signal"), -float(r.get("score") or 0), r.get("symbol", "")))
+    return {"updated": data.get("updated"), "count": len(results), "signals": sum(1 for r in results if r.get("signal")), "results": results}
+
+
+@app.get("/api/market-mood")
+async def market_mood_view():
+    import market_mood
+    return _fresh(market_mood.KEY, {}) or {}
+
+
+@app.get("/api/admin/check")
+async def admin_check(x_admin_password: str = Header("", alias="X-Admin-Password")):
+    return {"protected": bool(ADMIN_PASSWORD), "ok": (not ADMIN_PASSWORD) or x_admin_password == ADMIN_PASSWORD}

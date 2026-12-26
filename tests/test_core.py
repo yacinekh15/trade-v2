@@ -121,6 +121,14 @@ def _fake_scan_factory(signal_symbols, calls=None):
     return fake
 
 
+def _nofetch(s, tf, n):
+    raise RuntimeError('offline test')
+
+
+def _nokdrx(now):
+    return []
+
+
 def _all_liquid(coins, minimum=0):
     return list(coins), [], None
 
@@ -133,7 +141,7 @@ def _store(settings):
 def test_auto_scan_off_does_nothing():
     store, get, put = _store({"enabled": False, "jobs": ["KDRX_V2:1h"]})
     sent = []
-    r = run_auto_scan(["AUSDT"], get, put, sent.append, True, _fake_scan_factory({"AUSDT"}), liquidity=_all_liquid)
+    r = run_auto_scan(["AUSDT"], get, put, sent.append, True, _fake_scan_factory({"AUSDT"}), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert r["enabled"] is False and sent == [] and store[STATE_KEY]["last_ping"]
 
 
@@ -142,14 +150,14 @@ def test_auto_scan_groups_by_timeframe_and_alerts_once_per_new_signal():
     coins = [f"C{i}USDT" for i in range(30)]
     sent, calls = [], []
     send = lambda m: sent.append(m) or True
-    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls), liquidity=_all_liquid)
+    r1 = run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}, calls), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert sorted(c[0] for c in calls) == ["1h", "4h"]                    # one scan per timeframe
     assert set(calls[0][1]) == {"KDRX_V2", "KDRX_V1"} and r1["sweep_done"] is True
     assert len(sent) == 3 and len(r1["new_signals"]) == 3                 # C1 on each of the 3 jobs
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert len(sent) == 3                                                 # still active -> no repeat
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()), liquidity=_all_liquid)
-    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory(set()), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    run_auto_scan(coins, get, put, send, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert len(sent) == 6                                                 # ended, then new again
 
 
@@ -157,7 +165,7 @@ def test_auto_scan_telegram_switch_and_batches():
     store, get, put = _store({"enabled": True, "telegram": False, "jobs": ["KDRX_V2:1h"]})
     sent = []
     coins = [f"C{i}USDT" for i in range(130)]
-    r = run_auto_scan(coins, get, put, sent.append, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid)
+    r = run_auto_scan(coins, get, put, sent.append, True, _fake_scan_factory({"C1USDT"}), liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert sent == [] and r["new_signals"] and r["batch"].startswith("1-60") and r["sweep_done"] is False
 
 
@@ -173,7 +181,7 @@ def test_auto_scan_only_scans_liquid_coins_all_in_one_call():
     coins = [f"C{i}USDT" for i in range(242)]
     liquid = lambda cs, m=0: ([c for c in cs if int(c[1:-4]) % 10 == 0], [], None)   # 25 liquid coins
     calls = []
-    r = run_auto_scan(coins, get, put, lambda m: True, True, _fake_scan_factory(set(), calls), liquidity=liquid)
+    r = run_auto_scan(coins, get, put, lambda m: True, True, _fake_scan_factory(set(), calls), liquidity=liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert r["eligible_coins"] == 25 and r["sweep_done"] is True and all(c[2] == 25 for c in calls)
 
 
@@ -269,3 +277,56 @@ def test_tracker_update_adds_and_closes():
     assert res["added"] == 1 and res["closed"] == 1
     st = tracker.stats(store[tracker.KEY]["closed"])
     assert st[0]["strategy"] == "KDRX_V3" and st[0]["trades"] == 1 and st[0]["win_rate"] == 1.0
+
+
+
+# ---- tracker alerts, KDRX live records, market mood ----
+import kdrx_live, market_mood
+
+
+def test_trade_event_messages():
+    rec = _rec(kind="market", exits="kdrx")
+    cs = [_c(3_600_000, 100, 104.2, 99.9, 104)]
+    new = tracker.evaluate(rec, cs)
+    msg = tracker.event_message(rec, new)
+    assert new["status"] == "open" and "TP1 hit" in msg and "move the stop to entry" in msg
+    closed = tracker.evaluate(rec, cs + [_c(3_600_000 * 2, 104, 104.1, 99.8, 100)])
+    assert "Closed" in tracker.event_message(new, closed)
+
+
+def test_update_sends_alerts_and_stores_context():
+    store = {}; sent = []
+    get = lambda k, d=None: store.get(k, d); put = lambda k, v: store.__setitem__(k, v)
+    r = {"symbol": "X", "setup_type": "KDRX_V3", "signal_time": 3_599_999, "price": 100,
+         "trade_plan": {"entry_type": "LIMIT", "entry": 99.0, "stop": 97.0, "tp1": 103.0, "exits": "single", "limit_valid_candles": 3}}
+    cs = [_c(3_600_000, 100, 100.2, 98.8, 99.5)]
+    tracker.update(get, put, lambda s, tf, n: cs, [(r, "1h")], now=10_000, notify=sent.append, context={"market_level": "weak"})
+    rec = store[tracker.KEY]["active"][0]
+    assert rec["context"]["market_level"] == "weak" and any("filled" in m for m in sent)
+
+
+def test_kdrx_live_records_and_no_alerts_for_kdrx_real():
+    vr = {"w": {"30": {"trades": [{"seq": 5830, "sym": "CGPTUSDT", "iv": 60, "st": "TP1", "res": 1.37, "entry": 0.01024,
+                                    "stop": 0.009984, "tp1": 0.01038, "tp2": 0.01097, "tp3": 0.01097, "opened": "2026-12-24T08:45:17Z"}],
+                       "open_now": [{"seq": 5900, "sym": "X", "iv": 60}]}}}
+    recs = kdrx_live.records_from_vr(vr, 1.0)
+    assert len(recs) == 1 and recs[0]["strategy"] == "KDRX_REAL" and recs[0]["claimed_outcome"] == "TP1"
+    store = {}; sent = []
+    get = lambda k, d=None: store.get(k, d); put = lambda k, v: store.__setitem__(k, v)
+    t = recs[0]["signal_time"] + 1
+    cs = [_c(t, 0.01025, 0.0105, 0.0102, 0.0104)]
+    tracker.update(get, put, lambda s, tf, n: cs, [], now=t / 1000 + 7200, notify=sent.append, extra_records=recs)
+    assert sent == [] and store[tracker.KEY]["active"][0]["stage"] == 1
+
+
+def test_market_mood_levels():
+    up = [{"close": 100 * 1.01 ** i} for i in range(220)]
+    down = [{"close": 100 * 0.99 ** i} for i in range(220)]
+    m = market_mood.compute(["A", "B", "C"], lambda s: up if s != "C" else down, 1.0)
+    assert m["coins"] == 3 and m["above_ema200_pct"] == 66.7 and m["level"] == "healthy"
+
+
+def test_weekly_summary_text():
+    closed = [{"status": "closed", "strategy": "KDRX_V3", "tf": "4h", "ret_pct": 2.0, "r_multiple": 1.0, "closed_at": 9_000_000}]
+    txt = tracker.weekly_summary(closed, now=10_000)
+    assert "KDRX V3 4h: 1 trades" in txt
