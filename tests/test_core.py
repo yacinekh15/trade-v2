@@ -565,3 +565,12 @@ def test_coins_added_by_volume_filter_change_are_seeded_not_alerted():
     r = run_auto_scan(["AUSDT", "BUSDT", "CUSDT"], get, put, lambda m, b=None: sent.append(m) or True, True, _fake_scan_factory({"CUSDT", "AUSDT"}),
                       now=t + 7200, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert r["new_signals"] == ["AUSDT TWO_GREEN 1h"]
+
+
+def test_long_gap_reseeds_instead_of_alerting_old_setups():
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["TWO_GREEN:1h"]})
+    store[STATE_KEY] = {"seeded_jobs": ["TWO_GREEN|1h"], "last_run": 1_800_000_000}
+    sent = []
+    r = run_auto_scan(["AUSDT"], get, put, lambda m, b=None: sent.append(m) or True, True, _fake_scan_factory({"AUSDT"}),
+                      now=1_800_000_000 + 4 * 86400, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert r["new_signals"] == [] and sent == []

@@ -117,6 +117,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     elapsed = lambda: time.monotonic() - t0       # Vercel stops a call at 60 s: optional work only if time is left
     settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
+    # after a long stop (paused server, timer off) the saved "active" list is stale: re-seed, so setups that
+    # formed while nothing was watching are recorded quietly instead of arriving as a burst of "new" alerts
+    if state.get("last_run") and now - float(state["last_run"]) > 6 * 3600:
+        state["seeded_jobs"] = []
     state["last_ping"] = now
 
     if not settings["enabled"]:
