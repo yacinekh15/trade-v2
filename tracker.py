@@ -157,7 +157,7 @@ def update(get_json, set_json, fetch_candles, new_results=(), now=None, max_fetc
     notify(text) is called for trade events of our own strategies (not for KDRX_REAL)."""
     now = now or time.time()
     data = get_json(KEY, {}) or {}
-    active = {r["id"]: r for r in data.get("active", [])}
+    active = {r["id"]: r for r in data.get("active", []) if str(r.get("symbol", "")).isalnum()}   # drop hidden-coin records
     closed = data.get("closed", [])
     known = {c["id"] for c in closed}
     added = 0

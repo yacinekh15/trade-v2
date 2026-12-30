@@ -23,6 +23,8 @@ def records_from_vr(vr, now):
             tf = TF.get(str(t.get("iv")))
             if not tf or t.get("seq") in seen or not t.get("entry") or not t.get("stop") or not t.get("tp1"):
                 continue
+            if not str(t.get("sym", "")).isalnum():          # hidden coins ("★★★★", prices scaled to 100) can't be followed
+                continue
             seen.add(t["seq"])
             out.append({"id": f"KDRX_REAL|{tf}|{t['sym']}|{t['seq']}", "strategy": "KDRX_REAL", "tf": tf, "symbol": t["sym"],
                         "signal_time": _ms(t["opened"]) - 1, "created": now, "kind": "market",

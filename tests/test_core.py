@@ -574,3 +574,9 @@ def test_long_gap_reseeds_instead_of_alerting_old_setups():
     r = run_auto_scan(["AUSDT"], get, put, lambda m, b=None: sent.append(m) or True, True, _fake_scan_factory({"AUSDT"}),
                       now=1_800_000_000 + 4 * 86400, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert r["new_signals"] == [] and sent == []
+
+
+def test_kdrx_hidden_coins_are_skipped():
+    vr = {"w": {"30": {"trades": [{"seq": 1, "sym": "★★★★", "iv": 60, "entry": 100, "stop": 97.5, "tp1": 101, "opened": "2026-12-24T08:45:17Z"},
+                                   {"seq": 2, "sym": "IOUSDT", "iv": 60, "entry": 0.0705, "stop": 0.06868, "tp1": 0.0717, "opened": "2026-12-26T09:45:18Z"}]}}}
+    assert [r["symbol"] for r in kdrx_live.records_from_vr(vr, 1.0)] == ["IOUSDT"]
