@@ -115,6 +115,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     now = time.time() if now is None else now
     t0 = time.monotonic()
     elapsed = lambda: time.monotonic() - t0       # Vercel stops a call at 60 s: optional work only if time is left
+    def mark(stage):                               # timing in the server log (Vercel → Logs)
+        print(f"[auto-scan] {stage} at {elapsed():.1f}s", flush=True)
     settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
     # after a long stop (paused server, timer off) the saved "active" list is stale: re-seed, so setups that
@@ -155,6 +157,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         # Volume filter first (one Binance call; website setting, 0 = off), then scan only the eligible coins.
         # Usually all eligible coins fit in one call, so every timer call checks every coin.
         eligible, _low, liq_error = liquidity(coins, settings["min_volume_usdt"])
+        mark("volume filter done")
         universe = eligible if eligible else ([] if not liq_error else list(coins))
         eligible_set = set(universe)
         active = {k: v for k, v in active.items() if k.rsplit("|", 1)[1] in eligible_set}
@@ -230,6 +233,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         if sweep_done:
             state.update({"swept_bucket": state.get("sweep_bucket", bucket), "swept_jobs": sorted(wanted),
                           "universe": list(universe)})
+    mark("scan done" if not idle else "idle")
     set_json(STATE_KEY, state)                   # scan progress is saved even if the follow-up work runs out of time
     fetch = fetch_candles or (lambda s, tf, n: get_klines(s, tf, n))
     extras, mood_out = [], None
@@ -246,6 +250,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             extras = (fetch_kdrx or kdrx_live.fetch_records)(now)
         except Exception:
             extras = []
+    mark("slow jobs done")
     mood = mood_out if (mood_out and "error" not in mood_out) else (get_json(market_mood.KEY, None) if to_track else None)
     # forward-test tracker: add new signals that have a trade plan, re-check open ones every 10 min
     track = None
@@ -257,6 +262,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
             track = {"error": str(e)[:200]}
+    mark("tracker done")
     # signal history: every new signal + what the price did after it (1h / 4h / 24h)
     try:
         if logged or now - float(state.get("last_siglog", 0) or 0) >= TRACK_EVERY_SECONDS:
@@ -267,6 +273,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             set_json(signals_log.KEY, log); state["last_siglog"] = now
     except Exception:
         pass                                     # history must never break scanning
+    mark("signal history done")
     # paper account: auto-open signals of the strategies you selected, then follow open positions
     try:
         acc = paper.load(get_json)
@@ -299,6 +306,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             set_json(paper.KEY, acc)
     except Exception:
         pass                                     # paper account must never break scanning
+    mark("paper done")
     # weekly Telegram summary: Sunday from 18:00 UTC, once a week
     dt = datetime.fromtimestamp(now, timezone.utc)
     if send_tg and dt.weekday() == 6 and dt.hour >= 18 and now - float(state.get("last_weekly", 0) or 0) > 6 * 86400:
