@@ -550,3 +550,18 @@ def test_auto_scan_waits_for_next_candle_after_full_sweep():
     assert len(calls) == 1 and r["batch"].startswith("idle")             # same 1h candle -> no rescan
     run_auto_scan(coins, get, put, lambda *a, **k: True, False, _fake_scan_factory(set(), calls), now=t + 3600, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
     assert len(calls) == 2                                                # new candle -> scan again
+
+
+def test_coins_added_by_volume_filter_change_are_seeded_not_alerted():
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["TWO_GREEN:1h"]})
+    store[STATE_KEY] = {"seeded_jobs": ["TWO_GREEN|1h"]}
+    sent = []; t = 1_800_000_000
+    liq_small = lambda cs, m=0: (["AUSDT", "BUSDT"], [], None)
+    run_auto_scan(["AUSDT", "BUSDT", "CUSDT"], get, put, lambda m, b=None: sent.append(m) or True, True, _fake_scan_factory(set()),
+                  now=t, liquidity=liq_small, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    r = run_auto_scan(["AUSDT", "BUSDT", "CUSDT"], get, put, lambda m, b=None: sent.append(m) or True, True, _fake_scan_factory({"CUSDT"}),
+                      now=t + 3600, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert r["new_signals"] == [] and sent == []                          # CUSDT newly added: seeded only
+    r = run_auto_scan(["AUSDT", "BUSDT", "CUSDT"], get, put, lambda m, b=None: sent.append(m) or True, True, _fake_scan_factory({"CUSDT", "AUSDT"}),
+                      now=t + 7200, liquidity=_all_liquid, fetch_candles=_nofetch, fetch_kdrx=_nokdrx)
+    assert r["new_signals"] == ["AUSDT TWO_GREEN 1h"]

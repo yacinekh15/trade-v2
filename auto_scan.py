@@ -170,6 +170,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                 report.append({"timeframe": tf, "strategies": strategies, "error": str(e)[:200]})
                 continue
             seen_keys = set()
+            # coins that just joined the scan (e.g. volume filter lowered): their first pass only records
+            # current matches, like a newly ticked strategy, so no burst of old setups is alerted/tracked
+            known = state.get("known_coins")
+            known = set(known) if known is not None else set(universe)
             for r in payload.get("results", []):
                 if r.get("setup_type") not in strategies:
                     continue
@@ -177,7 +181,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                 seen_keys.add(key)
                 fresh_results[key] = r
                 if r.get("signal"):
-                    if key not in active and f"{r['setup_type']}|{tf}" not in seeded:
+                    if key not in active and (f"{r['setup_type']}|{tf}" not in seeded or r["symbol"] not in known):
                         active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
                                        "score": r.get("score"), "seeded": True}
                     elif key not in active:
@@ -211,6 +215,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             "calls": int(state.get("calls", 0)) + 1,
             "seeded_jobs": sorted(seeded | wanted) if sweep_done else sorted(seeded),
             "eligible_coins": len(universe),
+            "known_coins": sorted((set(state["known_coins"]) if state.get("known_coins") is not None else set(universe))
+                                  | (set(universe) if sweep_done else set())),
             "last_report": report,
         })
         if cursor == 0:
