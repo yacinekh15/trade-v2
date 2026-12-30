@@ -113,6 +113,8 @@ def _send(send_message, text, buttons=None):
 def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, scan=run_scan, now=None,
                   liquidity=liquidity_filter, fetch_candles=None, fetch_kdrx=None):
     now = time.time() if now is None else now
+    t0 = time.monotonic()
+    elapsed = lambda: time.monotonic() - t0       # Vercel stops a call at 60 s: optional work only if time is left
     settings = clean_settings(get_json(SETTINGS_KEY, DEFAULT_SETTINGS))
     state = get_json(STATE_KEY, {}) or {}
     state["last_ping"] = now
@@ -224,9 +226,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         if sweep_done:
             state.update({"swept_bucket": state.get("sweep_bucket", bucket), "swept_jobs": sorted(wanted),
                           "universe": list(universe)})
+    set_json(STATE_KEY, state)                   # scan progress is saved even if the follow-up work runs out of time
     fetch = fetch_candles or (lambda s, tf, n: get_klines(s, tf, n))
     extras, mood_out = [], None
-    if now - float(state.get("last_slow", 0) or 0) >= SLOW_EVERY_SECONDS:
+    if elapsed() < 10 and now - float(state.get("last_slow", 0) or 0) >= SLOW_EVERY_SECONDS:
         state["last_slow"] = now
         try:                                     # market mood (warning banner + context for tracked trades)
             mood_out = market_mood.compute(universe[:80], lambda s: fetch(s, "1d", 210), now)
@@ -241,10 +244,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     mood = mood_out if (mood_out and "error" not in mood_out) else (get_json(market_mood.KEY, None) if to_track else None)
     # forward-test tracker: add new signals that have a trade plan, re-check open ones every 10 min
     track = None
-    if to_track or extras or now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS:
+    if to_track or extras or (elapsed() < 25 and now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS):
         try:
             ctx = {"market_above_ema200_pct": mood.get("above_ema200_pct"), "market_level": mood.get("level")} if mood else None
-            track = tracker.update(get_json, set_json, fetch, to_track, now=now,
+            track = tracker.update(get_json, set_json, fetch, to_track, now=now, max_fetch=40 if elapsed() < 10 else 15,
                                    notify=send_message if send_tg else None, context=ctx, extra_records=extras)
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
@@ -254,7 +257,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
         if logged or now - float(state.get("last_siglog", 0) or 0) >= TRACK_EVERY_SECONDS:
             log = get_json(signals_log.KEY, []) or []
             signals_log.add(log, logged)
-            signals_log.update_results(log, lambda s, n: fetch(s, "1h", n), now)
+            if elapsed() < 35:
+                signals_log.update_results(log, lambda s, n: fetch(s, "1h", n), now, max_fetch=30 if elapsed() < 15 else 10)
             set_json(signals_log.KEY, log); state["last_siglog"] = now
     except Exception:
         pass                                     # history must never break scanning
@@ -283,7 +287,7 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                     send_message(f"💰 PAPER • {r['symbol']}\nAuto-opened from {r['setup_type'].replace('_', ' ')} {tf}")
             except ValueError:
                 pass
-        if opened or (acc["open"] and now - float(state.get("last_paper", 0) or 0) >= PAPER_EVERY_SECONDS):
+        if opened or (acc["open"] and elapsed() < 42 and now - float(state.get("last_paper", 0) or 0) >= PAPER_EVERY_SECONDS):
             state["last_paper"] = now
             paper.update(acc, lambda s, n: fetch(s, "15m", n), now, notify=send_message if send_tg else None)
             acc["_refreshed"] = now
