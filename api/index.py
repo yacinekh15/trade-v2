@@ -165,6 +165,58 @@ async def explain(symbol:str, timeframe:str="1h", at:int=0):
                      "daily_quote_volume_avg_7d":round(sum((x.get("quote_volume") or 0) for x in d[-7:])/max(1,len(d[-7:])))},
             "indicators":r.get("indicators")}
 
+@app.get("/api/clone-check")
+async def clone_check(limit:int=40, offset:int=0):
+    """Read-only: replay KDRX's own published signals through our KDRX Clone rules, on the candles that
+    existed when he posted. Shows how often the Clone agrees and how close the levels are."""
+    import statistics as _st
+    from concurrent.futures import ThreadPoolExecutor
+    import kdrx_live
+    from kdrx_clone import kdrx_clone, HTF_MAP
+    try:recs=kdrx_live.fetch_records(0)
+    except Exception as e:raise HTTPException(502,f"vr.json error: {e}")
+    recs=sorted([r for r in recs if r["tf"] in ("1h","4h")],key=lambda r:-r["signal_time"])[offset:offset+max(1,min(limit,60))]
+    tfms={"1h":3600000,"4h":14400000}
+    def one(r):
+        out={"symbol":r["symbol"],"tf":r["tf"],"time":r["signal_time"]+1,"his_entry":r["entry"],
+             "his_stop_pct":round((r["entry"]-r["stop"])/r["entry"]*100,2),
+             "his_tp1_R":round((r["tp1"]-r["entry"])/(r["entry"]-r["stop"]),2) if r["entry"]>r["stop"] else None,
+             "his_tp2_R":round((r["tp2"]-r["entry"])/(r["entry"]-r["stop"]),2) if r.get("tp2") and r["entry"]>r["stop"] else None,
+             "his_tp3_R":round((r["tp3"]-r["entry"])/(r["entry"]-r["stop"]),2) if r.get("tp3") and r["entry"]>r["stop"] else None}
+        try:
+            c=get_klines(r["symbol"],r["tf"],620,r["signal_time"]); h=get_klines(r["symbol"],HTF_MAP[r["tf"]],320,r["signal_time"])
+        except Exception as e:
+            out["error"]=str(e)[:80];return out
+        res=kdrx_clone(r["symbol"],r["tf"],c,h) or {}
+        out["ours"]=res.get("status");out["agree"]=bool(res.get("signal"))
+        out["failed"]=[x["text"] for x in res.get("conditions",[]) if x.get("state")=="FAIL"]
+        p=res.get("trade_plan") or {}
+        if p.get("stop") and p.get("entry"):out["our_stop_pct"]=round((p["entry"]-p["stop"])/p["entry"]*100,2)
+        # did the Clone also agree on one of the 6 candles before (our scanner alerts at the first match)?
+        earlier=False
+        for k in range(1,7):
+            cc=c[:-k];hh=[x for x in h if x["close_time"]<=cc[-1]["close_time"]] if cc else []
+            if len(cc)>210 and (kdrx_clone(r["symbol"],r["tf"],cc,hh) or {}).get("signal"):earlier=True;break
+        out["agree_within_6_candles"]=out["agree"] or earlier
+        out["minutes_after_close"]=round((r["signal_time"]+1-c[-1]["close_time"])/60000)
+        return out
+    with ThreadPoolExecutor(max_workers=8) as ex:rows=list(ex.map(one,recs))
+    ok=[x for x in rows if "ours" in x]
+    med=lambda v:round(_st.median(v),2) if v else None
+    fails={}
+    for x in ok:
+        if not x["agree_within_6_candles"]:
+            for f in x["failed"]:fails[f]=fails.get(f,0)+1
+    return {"checked":len(ok),"errors":len(rows)-len(ok),
+            "agree_at_his_candle_pct":round(100*sum(x["agree"] for x in ok)/len(ok),1) if ok else None,
+            "agree_within_6_candles_pct":round(100*sum(x["agree_within_6_candles"] for x in ok)/len(ok),1) if ok else None,
+            "median_his_stop_pct":med([x["his_stop_pct"] for x in ok]),
+            "median_our_stop_pct":med([x["our_stop_pct"] for x in ok if "our_stop_pct" in x]),
+            "median_his_tp1_R":med([x["his_tp1_R"] for x in ok if x["his_tp1_R"] is not None]),
+            "median_his_tp2_R":med([x["his_tp2_R"] for x in ok if x["his_tp2_R"] is not None]),
+            "median_his_tp3_R":med([x["his_tp3_R"] for x in ok if x["his_tp3_R"] is not None]),
+            "why_not_when_disagree":fails,"rows":rows}
+
 @app.get("/api/coins")
 async def coins(): return {"name":"user-provided coin universe","count":len(load_coins()),"coins":load_coins()}
 
