@@ -72,7 +72,14 @@ def do_scan(tf,strategy,telegram_enabled=False):
 
 @app.get("/api/health")
 async def health():
-    return {"status":"ok","python":sys.version.split()[0],"upstash_configured":upstash_configured(),"telegram_configured":bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),"timeframes":TIMEFRAMES,"coin_count":len(load_coins()),"strategies":list(STRATEGIES)}
+    db="not configured"
+    if upstash_configured():
+        try:
+            import time as _t
+            set_json("health:ping",{"t":_t.time()}); db="read+write ok" if get_json("health:ping",None) else "write not visible"
+        except Exception as e:
+            db=f"error: {str(e)[:160]}"
+    return {"status":"ok","python":sys.version.split()[0],"upstash_configured":upstash_configured(),"database":db,"telegram_configured":bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),"timeframes":TIMEFRAMES,"coin_count":len(load_coins()),"strategies":list(STRATEGIES)}
 
 @app.get("/api/config")
 async def config_endpoint():
