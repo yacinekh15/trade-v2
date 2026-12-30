@@ -257,7 +257,18 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     if (to_track or extras or now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS) and elapsed() < 30:
         try:
             ctx = {"market_above_ema200_pct": mood.get("above_ema200_pct"), "market_level": mood.get("level")} if mood else None
-            track = tracker.update(get_json, set_json, fetch, to_track, now=now, max_fetch=25 if elapsed() < 10 else 10,
+            n_check = 25 if elapsed() < 10 else 10
+            # download the trades to re-check in parallel (8 at a time, 15 s cap) so one slow coin can't stall the call
+            recs = sorted((get_json(tracker.KEY, {}) or {}).get("active", []), key=lambda r: r.get("last_check", 0))[:n_check]
+            def _need(r):
+                return min(1000, max(5, int((now * 1000 - r["signal_time"]) / tracker.TF_MS[r["tf"]]) + 3))
+            got = _fetch_parallel(list(range(len(recs))), lambda i: fetch(recs[i]["symbol"], recs[i]["tf"], _need(recs[i])), timeout=15) if recs else {}
+            cache = {(r["symbol"], r["tf"]): c for r, c in ((r, got.get(i)) for i, r in enumerate(recs)) if c}
+            def cached(sym, tf, n):
+                if (sym, tf) in cache:
+                    return cache[(sym, tf)]
+                raise RuntimeError("not downloaded this call")
+            track = tracker.update(get_json, set_json, cached, to_track, now=now, max_fetch=n_check,
                                    notify=send_message if send_tg else None, context=ctx, extra_records=extras)
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
@@ -269,7 +280,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             log = get_json(signals_log.KEY, []) or []
             signals_log.add(log, logged)
             if elapsed() < 35:
-                signals_log.update_results(log, lambda s, n: fetch(s, "1h", n), now, max_fetch=30 if elapsed() < 15 else 10)
+                signals_log.update_results(log, lambda s, n: fetch(s, "1h", n), now, max_fetch=30 if elapsed() < 15 else 10,
+                                           parallel=lambda syms, fn: _fetch_parallel(syms, fn, timeout=12))
             set_json(signals_log.KEY, log); state["last_siglog"] = now
     except Exception:
         pass                                     # history must never break scanning

@@ -38,18 +38,29 @@ def add(log, items):
     return new
 
 
-def update_results(log, fetch_1h, now, max_fetch=30):
-    """Fill price results for signals younger than ~25h (one 1h-candle download per coin)."""
-    todo = [x for x in log if not x["result"].get("done") and now - x["t"] < 26 * 3600 + 7200 and x["price"] > 0]
+def update_results(log, fetch_1h, now, max_fetch=30, parallel=None):
+    """Fill price results (+1h/+4h/+24h, best/worst 24h) for signals of the last 40 days that have none yet.
+    parallel(symbols, fn) -> {symbol: candles} lets the caller download several coins at once."""
+    todo = [x for x in log if x["price"] > 0 and now - x["t"] < 40 * 86400
+            and (not x["result"].get("done") or "hours_seen" not in x["result"])]
     by_sym = {}
     for x in todo:
         by_sym.setdefault(x["symbol"], []).append(x)
-    for sym in list(by_sym)[:max_fetch]:
-        oldest = min(x["t"] for x in by_sym[sym])
-        need = int((now - oldest) / 3600) + 3
-        try:
-            candles = fetch_1h(sym, min(1000, max(5, need)))
-        except Exception:
+    syms = list(by_sym)[:max_fetch]
+    def need(sym):
+        return min(1000, max(5, int((now - min(x["t"] for x in by_sym[sym])) / 3600) + 3))
+    if parallel:
+        got = parallel(syms, lambda sym: fetch_1h(sym, need(sym)))
+    else:
+        got = {}
+        for sym in syms:
+            try:
+                got[sym] = fetch_1h(sym, need(sym))
+            except Exception:
+                pass
+    for sym in syms:
+        candles = got.get(sym)
+        if not candles:
             continue
         for x in by_sym[sym]:
             after = [c for c in candles if c["open_time"] >= x["t"] * 1000]
@@ -67,7 +78,7 @@ def update_results(log, fetch_1h, now, max_fetch=30):
                 res["done"] = True
     # signals older than the window without data are closed as they are
     for x in log:
-        if not x["result"].get("done") and now - x["t"] > 30 * 3600:
+        if not x["result"].get("done") and now - x["t"] > 40 * 86400:
             x["result"]["done"] = True
 
 
