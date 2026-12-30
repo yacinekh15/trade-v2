@@ -236,7 +236,8 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     if elapsed() < 10 and now - float(state.get("last_slow", 0) or 0) >= SLOW_EVERY_SECONDS:
         state["last_slow"] = now
         try:                                     # market mood (warning banner + context for tracked trades)
-            mood_out = market_mood.compute(universe[:80], lambda s: fetch(s, "1d", 210), now)
+            daily = _fetch_parallel(universe[:80], lambda s: fetch(s, "1d", 210))   # 8 at a time: ~5 s, not ~50 s
+            mood_out = market_mood.compute([s for s in universe[:80] if s in daily], lambda s: daily[s], now)
             if mood_out:
                 set_json(market_mood.KEY, mood_out)
         except Exception as e:
@@ -248,10 +249,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
     mood = mood_out if (mood_out and "error" not in mood_out) else (get_json(market_mood.KEY, None) if to_track else None)
     # forward-test tracker: add new signals that have a trade plan, re-check open ones every 10 min
     track = None
-    if to_track or extras or (elapsed() < 25 and now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS):
+    if (to_track or extras or now - float(state.get("last_track", 0) or 0) >= TRACK_EVERY_SECONDS) and elapsed() < 30:
         try:
             ctx = {"market_above_ema200_pct": mood.get("above_ema200_pct"), "market_level": mood.get("level")} if mood else None
-            track = tracker.update(get_json, set_json, fetch, to_track, now=now, max_fetch=40 if elapsed() < 10 else 15,
+            track = tracker.update(get_json, set_json, fetch, to_track, now=now, max_fetch=25 if elapsed() < 10 else 10,
                                    notify=send_message if send_tg else None, context=ctx, extra_records=extras)
             state["last_track"] = now
         except Exception as e:                   # tracking must never break scanning
@@ -315,6 +316,21 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
             "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,
             "active_signals": len(active)}
+
+
+def _fetch_parallel(symbols, fn, workers=8, timeout=20):
+    """Download many coins at once (network waits overlap); coins that fail or are late are skipped."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+    out = {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(fn, s): s for s in symbols}
+        done, _ = wait(futs, timeout=timeout)
+        for f in done:
+            try:
+                out[futs[f]] = f.result()
+            except Exception:
+                pass
+    return out
 
 
 def _save_live_results(get_json, set_json, state, fresh, wanted, eligible, full_universe, force, now):
