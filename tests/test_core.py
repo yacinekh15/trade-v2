@@ -333,7 +333,7 @@ def test_weekly_summary_text():
 
 
 def test_new_job_first_pass_only_seeds_no_alerts():
-    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["KDRX_V2:1h"]})
+    store, get, put = _store({"enabled": True, "telegram": True, "jobs": ["KDRX_V2:1h"], "his_filter": False})
     store[STATE_KEY] = {"seeded_jobs": ["KDRX_V2|1h"]}
     coins = [f"C{i}USDT" for i in range(10)]
     sent = []
@@ -580,3 +580,16 @@ def test_kdrx_hidden_coins_are_skipped():
     vr = {"w": {"30": {"trades": [{"seq": 1, "sym": "★★★★", "iv": 60, "entry": 100, "stop": 97.5, "tp1": 101, "opened": "2026-12-24T08:45:17Z"},
                                    {"seq": 2, "sym": "IOUSDT", "iv": 60, "entry": 0.0705, "stop": 0.06868, "tp1": 0.0717, "opened": "2026-12-26T09:45:18Z"}]}}}
     assert [r["symbol"] for r in kdrx_live.records_from_vr(vr, 1.0)] == ["IOUSDT"]
+
+
+def test_his_selection_filter_on_clone_alerts():
+    from auto_scan import _his_filter_blocks
+    st = {}; t = 1_800_000_000
+    r = lambda sym, status="BUY_NOW": {"symbol": sym, "status": status}
+    assert _his_filter_blocks(st, r("A", "WAIT_DIP"), "1h", t)          # never WAIT_DIP
+    assert not _his_filter_blocks(st, r("A"), "1h", t)
+    assert not _his_filter_blocks(st, r("B"), "1h", t)
+    assert _his_filter_blocks(st, r("C"), "1h", t)                     # max 2 per candle
+    assert not _his_filter_blocks(st, r("C"), "1h", t + 3600)          # next candle ok
+    assert _his_filter_blocks(st, r("A"), "1h", t + 7200)              # same coin within 48 h
+    assert not _his_filter_blocks(st, r("A"), "1h", t + 49 * 3600)

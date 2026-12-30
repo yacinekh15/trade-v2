@@ -60,7 +60,8 @@ def clean_settings(raw):
     return {"enabled": bool(raw.get("enabled", False)),
             "telegram": bool(raw.get("telegram", True)),
             "jobs": [f"{s}:{t}" for s, t in jobs],
-            "min_volume_usdt": clean_min_volume(raw.get("min_volume_usdt"))}
+            "min_volume_usdt": clean_min_volume(raw.get("min_volume_usdt")),
+            "his_filter": bool(raw.get("his_filter", True))}
 
 
 def clean_min_volume(v):
@@ -183,7 +184,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             # current matches, like a newly ticked strategy, so no burst of old setups is alerted/tracked
             known = state.get("known_coins")
             known = set(known) if known is not None else set(universe)
-            for r in payload.get("results", []):
+            # KDRX Clone "his selection" filter: lowest +DI first, so the per-candle cap keeps those (like his picks)
+            results = sorted(payload.get("results", []), key=lambda x: (x.get("setup_type") != "KDRX_CLONE",
+                             float(((x.get("indicators") or {}).get("pdi")) or 99)))
+            for r in results:
                 if r.get("setup_type") not in strategies:
                     continue
                 key = f"{r['setup_type']}|{tf}|{r['symbol']}"
@@ -193,6 +197,10 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
                     if key not in active and (f"{r['setup_type']}|{tf}" not in seeded or r["symbol"] not in known):
                         active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
                                        "score": r.get("score"), "seeded": True}
+                    elif key not in active and r["setup_type"] == "KDRX_CLONE" and settings["his_filter"] \
+                            and _his_filter_blocks(state, r, tf, now):
+                        active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
+                                       "score": r.get("score"), "filtered": True}
                     elif key not in active:
                         active[key] = {"since": now, "price": r.get("entry_reference") or r.get("price"),
                                        "score": r.get("score")}
@@ -336,6 +344,32 @@ def run_auto_scan(coins, get_json, set_json, send_message, telegram_configured, 
             "sweep_done": sweep_done, "jobs": settings["jobs"], "report": report, "new_signals": new_signals,
             "telegram_sent": sent, "telegram_failed": failed_tg, "telegram_enabled": send_tg,
             "active_signals": len(active)}
+
+
+HIS_COOLDOWN_H = 48       # he never re-posted a coin within 48 h
+HIS_MAX_PER_CANDLE = 2    # he posts ~1-3 a day, rarely more than 2 per hour
+
+
+def _his_filter_blocks(state, r, tf, now):
+    """KDRX's own selection, measured on his 187 published signals (Sep-Dec 2026): only BUY_NOW (never
+    WAIT_DIP), no coin again within 48 h, at most 2 per candle (lowest +DI first). Alerts only: the strategy
+    and its conditions are unchanged. Returns True when this signal should stay quiet."""
+    if r.get("status") != "BUY_NOW":
+        return True
+    last = state.setdefault("his_last", {})
+    if now - float(last.get(r["symbol"], 0)) < HIS_COOLDOWN_H * 3600:
+        return True
+    cap = state.setdefault("his_cap", {})
+    slot = f"{tf}|{int(now // TF_SECONDS.get(tf, 3600))}"
+    for k in [k for k in cap if k.split("|")[0] == tf and k != slot]:
+        cap.pop(k)
+    if cap.get(slot, 0) >= HIS_MAX_PER_CANDLE:
+        return True
+    cap[slot] = cap.get(slot, 0) + 1
+    last[r["symbol"]] = now
+    for k in [k for k, v in last.items() if now - float(v) > HIS_COOLDOWN_H * 3600]:
+        last.pop(k)
+    return False
 
 
 def _fetch_parallel(symbols, fn, workers=8, timeout=20):

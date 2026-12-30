@@ -269,6 +269,7 @@ class AutoScanSettings(BaseModel):
     telegram: bool = True
     jobs: list[str] = []
     min_volume_usdt: _Opt[float] = None
+    his_filter: _Opt[bool] = None
 
 
 def _fresh(key, default):
@@ -302,8 +303,10 @@ async def auto_scan_get_settings():
 async def auto_scan_set_settings(body: AutoScanSettings, x_admin_password: str = Header("", alias="X-Admin-Password")):
     _admin(x_admin_password)
     raw = body.model_dump() if hasattr(body, "model_dump") else body.dict()
-    if raw.get("min_volume_usdt") is None:       # not sent: keep the saved value
-        raw["min_volume_usdt"] = clean_settings(_fresh(AUTO_SETTINGS_KEY, AUTO_DEFAULTS))["min_volume_usdt"]
+    saved = clean_settings(_fresh(AUTO_SETTINGS_KEY, AUTO_DEFAULTS))
+    for k in ("min_volume_usdt", "his_filter"):  # not sent: keep the saved value
+        if raw.get(k) is None:
+            raw[k] = saved[k]
     settings = clean_settings(raw)
     if body.jobs and not settings["jobs"]:
         raise HTTPException(400, "No valid strategy/timeframe selected")
