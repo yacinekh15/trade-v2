@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Trade-HHJ • Spot Scanner</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📡</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0a0e14;--panel:#111821;--panel2:#151e29;--line:#223042;--text:#eef3f8;--muted:#8e9bab;--green:#4fe39a;--green2:#163d2a;--yellow:#f4cc66;--red:#ff7676;--blue:#78bfff;--radius:14px}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
@@ -71,9 +72,84 @@ tbody tr:nth-child(even){background:#0c1219}tr.click{cursor:pointer}tr.click:hov
 .ptable td,.ptable th{padding:9px}
 @media(max-width:1100px){.stats{grid-template-columns:repeat(3,1fr)}.stats.four{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:700px){.topin,.tabs,.wrap{padding-left:11px;padding-right:11px}.sub{display:none}.panel{padding:12px}.stats,.stats.four{grid-template-columns:repeat(2,1fr);gap:7px}.card{padding:10px;min-height:68px}.big{font-size:17px}.grid2{grid-template-columns:1fr}.kv{grid-template-columns:1fr 1fr}.filter-input{min-width:100%}.pill.hide-m{display:none}}
+
+/* ================= TERMINAL THEME (layout + look only; all ids and scripts unchanged) ================= */
+:root{--bg:#0B0E11;--panel:#12161C;--panel2:#181D25;--line:#232A34;--line2:#2D3540;--text:#E3E7ED;--muted:#7A8494;
+--green:#0ECB81;--green2:#0E2A20;--red:#F6465D;--yellow:#F0B90B;--blue:#3D8BFD;--radius:4px;--rail:204px;
+--num:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+body{background:var(--bg);font:13px/1.45 "IBM Plex Sans",system-ui,"Segoe UI",sans-serif;letter-spacing:.005em}
+::selection{background:#F0B90B44}
+:focus-visible{outline:2px solid var(--yellow);outline-offset:1px}
+/* status bar */
+.top{background:var(--panel);backdrop-filter:none;border-bottom:1px solid var(--line);height:44px}
+.topin{max-width:none;margin:0 0 0 var(--rail);padding:0 16px;height:44px}
+.logo{position:fixed;left:0;top:0;width:var(--rail);height:44px;padding:0 14px;gap:9px;background:var(--bg);border-right:1px solid var(--line);border-bottom:1px solid var(--line);z-index:31}
+.logo .mark{width:22px;height:22px;border-radius:3px;background:var(--yellow);color:#0B0E11;font-size:12px}
+.brand{font-size:13px;font-weight:700;letter-spacing:.06em}.sub{display:none}
+.pills{gap:0;height:44px;margin-left:auto}
+.pill{border:0;border-left:1px solid var(--line);border-radius:0;background:none;height:44px;display:flex;align-items:center;padding:0 14px;font-weight:500;color:var(--muted)}
+.pill:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted);margin-right:8px}
+.pill.ok{color:var(--text)}.pill.ok:before{background:var(--green);box-shadow:0 0 0 3px #0ECB8122}
+.pill.warn{color:var(--yellow)}.pill.warn:before{background:var(--yellow)}
+.pill.bad{color:var(--red)}.pill.bad:before{background:var(--red)}
+/* left rail navigation */
+.tabs{position:fixed;left:0;top:44px;bottom:0;width:var(--rail);max-width:none;margin:0;padding:10px 8px;flex-direction:column;gap:1px;background:var(--bg);border-right:1px solid var(--line);z-index:30;overflow-y:auto}
+.tab{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;padding:9px 12px;border:0;border-left:2px solid transparent;border-radius:0 3px 3px 0;font-weight:500;color:var(--muted)}
+.tab:hover{background:var(--panel);color:var(--text)}
+.tab.on{color:var(--text);background:var(--panel2);border-left-color:var(--yellow)}
+.tab .count{background:var(--green);color:#0B0E11;border-radius:3px;font-family:var(--num);font-weight:600}
+.wrap{max-width:none;margin:0 0 0 var(--rail);padding:14px 16px 48px}
+.page.on{animation:none}
+h2.pt{font-size:16px;font-weight:600;margin:2px 0 2px}.lead{font-size:12px;margin:0 0 10px;max-width:80ch}
+/* the quote strip: stat cards become one exchange-style ticker bar */
+.stats{gap:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.stats .card{background:none;border:0;border-right:1px solid var(--line);border-radius:0;min-height:0;padding:9px 14px}
+.stats .card:last-child{border-right:0}
+.label{text-transform:none;letter-spacing:0;font-size:11.5px}
+.big{font-family:var(--num);font-size:18px;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+/* panels */
+.card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:none}
+.panel{padding:12px 14px;margin-top:10px}
+.toolbar b{font-size:13px;font-weight:600}.section-subtitle{font-size:11.5px;margin-top:2px}
+/* controls */
+.btn,.select{background:var(--panel2);border:1px solid var(--line2);border-radius:3px;padding:6px 11px;font-size:12.5px}
+.btn:hover{border-color:var(--muted)}.select:focus{border-color:var(--yellow)}
+.btn.primary{background:var(--yellow);border-color:var(--yellow);color:#0B0E11;font-weight:600}.btn.primary:hover{background:#FFCA2C}
+.btn.active,.chip.on{color:var(--yellow);border-color:var(--yellow);background:#F0B90B14}
+.chip{border-radius:3px;padding:4px 10px;font-weight:500;background:var(--panel2);border-color:var(--line2)}
+.switch input{accent-color:var(--yellow);width:15px;height:15px}
+.progress{height:3px;border-radius:0;background:var(--line)}.bar{background:var(--yellow)}
+/* data tables */
+.table{border-radius:var(--radius);margin-top:10px;max-height:72vh}
+table{min-width:1000px}thead{background:var(--panel2)}
+th{font-size:11.5px;font-weight:500;text-transform:none;padding:7px 10px;color:var(--muted)}
+td{padding:6px 10px;font-size:12.5px;line-height:1.4;border-bottom:1px solid #1B2129}
+td{font-variant-numeric:tabular-nums}
+tbody tr:nth-child(even){background:none}tr.click:hover,tbody tr:hover{background:#1A2029}
+.badge{border-radius:2px;padding:2px 7px;font-weight:600;font-size:11px}
+.signal{background:#0ECB811F;color:var(--green)}.watch{background:#F0B90B1A;color:var(--yellow)}.error{background:#F6465D1F;color:var(--red)}.no{background:#232A34;color:var(--muted)}
+.new{box-shadow:inset 2px 0 var(--yellow)}
+/* signal cards: order-book style tiles */
+.sigcards{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.sigcard{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--green);border-radius:3px;padding:10px 12px;transition:background .1s}
+.sigcard:hover{transform:none;background:#1C222C;border-color:var(--line2);border-left-color:var(--green)}
+.sigcard .sym{font-size:14px;font-weight:600;font-family:var(--num)}
+.sigcard .plan{gap:4px;margin-top:8px}
+.sigcard .plan div{background:var(--bg);border:1px solid var(--line);border-radius:2px;padding:5px 7px;font-size:11px;color:var(--muted)}
+.sigcard .plan b{font-family:var(--num);font-weight:500;color:var(--text);font-size:11.5px;overflow-wrap:anywhere}
+.sigcard .plan div{min-width:0}
+.empty{padding:26px;font-size:12.5px}
+.box{border-radius:6px;background:var(--panel)}.kv>div{background:var(--bg);border-radius:3px}
+.toast{background:var(--panel2);border:1px solid var(--line2);border-left:3px solid var(--yellow);border-radius:3px}
+.steps li:before{background:var(--panel2);color:var(--yellow);border:1px solid var(--line2)}
+.help code{background:var(--panel2);border-radius:2px}
+#moodBanner{border-left:3px solid var(--yellow)}
+@media(max-width:1100px){:root{--rail:64px}.tab{justify-content:center;padding:10px 4px;font-size:0}.tab:first-letter{font-size:16px}.tab .count{display:none!important}.brand{display:none}}
+@media(max-width:700px){:root{--rail:0px}.tabs{position:static;width:auto;flex-direction:row;height:auto;border-right:0;border-bottom:1px solid var(--line)}.tab{font-size:12px}.logo{position:static;width:auto;border:0}.topin{margin:0}.wrap{margin:0}.stats .card{border-right:0;border-bottom:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
-<header class="top"><div class="topin"><div class="logo"><div class="mark">📡</div><div><div class="brand">TRADE·HHJ</div><div class="sub">Binance Spot • always-on scanner • manual decision support</div></div></div><div class="pills"><span class="pill hide-m" id="serverPill">Server scan: checking…</span><span class="pill" id="tgPill">Telegram: …</span><span id="online" class="pill ok status">● ONLINE</span></div></div>
+<header class="top"><div class="topin"><div class="logo"><div class="mark">H</div><div><div class="brand">TRADE·HHJ</div><div class="sub">Binance Spot • always-on scanner • manual decision support</div></div></div><div class="pills"><span class="pill hide-m" id="serverPill">Server scan: checking…</span><span class="pill" id="tgPill">Telegram: …</span><span id="online" class="pill ok status">● ONLINE</span></div></div>
 <nav class="tabs" id="tabs"><button class="tab on" data-page="live">🔔 Live signals<span class="count" id="liveCount" style="display:none">0</span></button><button class="tab" data-page="scanner">🔍 Scanner</button><button class="tab" data-page="auto">🛰️ Auto Scan</button><button class="tab" data-page="results">📈 Results</button><button class="tab" data-page="signals">📜 Signals</button><button class="tab" data-page="paper">💰 Paper account</button><button class="tab" data-page="help">❓ Help</button></nav></header>
 <main class="wrap">
 <div id="moodBanner" class="panel" style="display:none;margin-top:0;padding:10px 14px"></div>
@@ -98,7 +174,7 @@ tbody tr:nth-child(even){background:#0c1219}tr.click{cursor:pointer}tr.click:hov
 <section class="page" id="page-auto">
 <h2 class="pt">Server Auto Scan</h2><p class="lead">Choose what the server watches. Results appear in Live signals and on Telegram.</p>
 <section class="panel" id="autoPanel"><div class="toolbar"><div class="toolbar-title"><b>🛰️ Server Auto Scan</b><div class="section-subtitle">Runs on the server and sends Telegram alerts even when this page is closed. Tick what to watch — it saves automatically.</div></div><div class="controls"><label class="switch"><input id="asEnabled" type="checkbox"> <b>Auto Scan ON</b></label><label class="switch"><input id="asTelegram" type="checkbox"> Telegram alerts</label><label class="switch" title="KDRX Clone alerts only: BUY NOW only (no wait-dip), each coin at most once per 48 h, at most 2 per candle (lowest +DI first) — how KDRX picks what he publishes. The strategy itself is unchanged."><input id="asHis" type="checkbox"> Clone: his selection</label><label class="switch" title="Coins with less 24h trading volume on Binance are not scanned (Scanner tab and Auto Scan). Off = scan every coin in your list.">Volume filter <select class="select" id="asMinVol"><option value="0">Off — all coins</option><option value="500000">≥ $0.5M / 24h</option><option value="1000000">≥ $1M / 24h</option><option value="2000000">≥ $2M / 24h</option><option value="5000000">≥ $5M / 24h</option><option value="10000000">≥ $10M / 24h</option><option value="20000000">≥ $20M / 24h</option></select></label><span class="muted" id="asSaved"></span></div></div><div id="asGrid" style="overflow-x:auto;margin:10px 0"></div><div class="muted" id="asCoverage" style="margin-bottom:8px"></div><div class="summary" id="asStatus">Loading…</div><div id="asActive" class="controls" style="margin-top:8px"></div></section>
-<section class="panel"><b>⏱️ The timer</b><div class="section-subtitle">The server needs a free timer to wake it up. Set this up once:</div><ol class="steps"><li>Create a free account at <a href="https://cron-job.org" target="_blank" rel="noopener">cron-job.org</a> and click <b>Create cronjob</b>.</li><li>URL: <code id="timerUrl">/api/auto-scan</code> (add <code>?secret=YOUR_SECRET</code> if you set <code>SCAN_SECRET</code> in Vercel).</li><li>Schedule: <b>every 1 minute</b>. Save. The pill at the top turns green within a minute.</li></ol></section>
+<section class="panel"><b>⏱️ The timer</b><div class="section-subtitle">The server needs a free timer to wake it up. Set this up once:</div><ol class="steps"><li>Create a free account at <a href="https://cron-job.org" target="_blank" rel="noopener">cron-job.org</a> and click <b>Create cronjob</b>.</li><li>URL: <code id="timerUrl">/api/auto-scan</code> (add <code>?secret=YOUR_SECRET</code> if you set <code>SCAN_SECRET</code> in Vercel).</li><li>Schedule: <b>every 5 minutes</b>. Save. The pill at the top turns green within a minute.</li></ol></section>
 </section>
 <!-- RESULTS (forward test) -->
 <section class="page" id="page-results">
