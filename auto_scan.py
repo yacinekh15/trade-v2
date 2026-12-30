@@ -322,14 +322,15 @@ def _fetch_parallel(symbols, fn, workers=8, timeout=20):
     """Download many coins at once (network waits overlap); coins that fail or are late are skipped."""
     from concurrent.futures import ThreadPoolExecutor, wait
     out = {}
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = {ex.submit(fn, s): s for s in symbols}
-        done, _ = wait(futs, timeout=timeout)
-        for f in done:
-            try:
-                out[futs[f]] = f.result()
-            except Exception:
-                pass
+    ex = ThreadPoolExecutor(max_workers=workers)
+    futs = {ex.submit(fn, s): s for s in symbols}
+    done, _ = wait(futs, timeout=timeout)
+    ex.shutdown(wait=False, cancel_futures=True)     # never wait for late downloads
+    for f in done:
+        try:
+            out[futs[f]] = f.result()
+        except Exception:
+            pass
     return out
 
 
