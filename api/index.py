@@ -554,14 +554,35 @@ def _signal_skip(sig_id):
     return sig
 
 
+_PRICES = {"t": 0, "p": {}}
+
+
+def _all_prices():
+    """Every Binance Spot price in one request, kept 20 s."""
+    import time as _t
+    if _t.time() - _PRICES["t"] > 20:
+        try:
+            from binance_data import _get as _bget
+            _PRICES["p"] = {r["symbol"]: float(r["price"]) for r in _bget("/api/v3/ticker/price")}
+            _PRICES["t"] = _t.time()
+        except Exception:
+            pass
+    return _PRICES["p"]
+
+
 @app.get("/api/signals")
 async def signals_history():
     log = _fresh(_sl.KEY, []) or []
+    prices = _all_prices()
     acc = _paper.load(lambda k, d=None: _fresh(k, d))
     pos = {p["id"]: p for p in acc["open"] + acc["closed"]}
     out = []
     for x in log:
         y = dict(x)
+        now_p = prices.get(x.get("symbol"))
+        if now_p and x.get("price"):
+            y["now_price"] = now_p
+            y["now_pct"] = round((now_p / x["price"] - 1) * 100, 2)      # P/L % if bought at the signal price
         p = pos.get(x.get("position_id"))
         if p:
             y["trade"] = {"status": p["status"], "pnl_usd": p.get("pnl_usd"), "open_pnl_usd": p.get("open_pnl_usd"),
