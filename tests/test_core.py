@@ -593,3 +593,21 @@ def test_his_selection_filter_on_clone_alerts():
     assert not _his_filter_blocks(st, r("C"), "1h", t + 3600)          # next candle ok
     assert _his_filter_blocks(st, r("A"), "1h", t + 7200)              # same coin within 48 h
     assert not _his_filter_blocks(st, r("A"), "1h", t + 49 * 3600)
+
+
+def test_clone_verify_record_and_score():
+    import clone_verify
+    step = {"1h": 3600000, "4h": 14400000, "1d": 86400000}
+    def fetch(sym, tf, n, end):
+        out, t0 = [], end - n * step[tf]
+        for i in range(n):
+            p = 100 * (1 + 0.0004 * i)
+            out.append({"open_time": t0 + i * step[tf], "close_time": t0 + (i + 1) * step[tf] - 1, "open": p, "high": p * 1.004,
+                        "low": p * 0.996, "close": p * 1.001, "volume": 1000, "quote_volume": 1e5, "taker_buy_base": 500})
+        return out
+    parsed = {"symbol": "XUSDT", "entry": 100.0, "stop": 97.0, "targets": [101.0, 106.0, 109.0]}
+    res = clone_verify.verify(parsed, 1_800_000_000_000, fetch)
+    assert res["his_stop_pct"] == 3.0 and res["his_R"] == [0.33, 2.0, 3.0]
+    assert "agree" in res["1h"] and isinstance(res["match"], bool)
+    log = clone_verify.add([], res); clone_verify.add(log, res)
+    assert len(log) == 1 and clone_verify.stats(log)["checked"] == 1

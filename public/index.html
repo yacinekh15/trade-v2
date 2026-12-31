@@ -202,10 +202,13 @@ tbody tr:nth-child(even){background:none}tr.click:hover,tbody tr:hover{backgroun
 <div class="grid2" style="margin-top:12px">
 <section class="panel" style="margin-top:0"><b>📋 Paste a KDRX signal</b><div class="section-subtitle">Copy his whole Telegram post and paste it here.</div>
 <textarea id="paText" class="select" style="width:100%;height:150px;margin-top:8px;font-family:inherit" placeholder="صفقة سريعة في عملة&#10;POLYX/USD - Halal coin&#10;الدخول بالسعر الحالي: 0.0222&#10;..."></textarea>
-<div class="controls" style="margin-top:8px"><button class="btn" id="paRead">🔍 Read signal</button></div><div id="paPreview" class="summary"></div></section>
+<div class="controls" style="margin-top:8px"><button class="btn" id="paRead">🔍 Read signal</button><span class="muted" style="margin-left:6px">Posted at</span><input class="select" id="cvTime" type="datetime-local" title="When he posted it (your time). Leave as is if he just posted."><button class="btn" id="cvRun" title="Compares his post with what the KDRX Clone said at that moment">Check against Clone</button></div><div id="paPreview" class="summary"></div><div id="cvOut" class="summary"></div></section>
 <section class="panel" style="margin-top:0"><b>✍️ Your own trade</b><div class="section-subtitle">Leave entry empty to buy now at the market price.</div>
 <div class="kv" style="margin-top:8px"><div>Coin<br><input class="select" id="mSym" placeholder="SOLUSDT" style="width:100%"></div><div>Entry (limit)<br><input class="select" id="mEntry" type="number" step="any" placeholder="market" style="width:100%"></div><div>Stop-loss<br><input class="select" id="mStop" type="number" step="any" style="width:100%"></div><div>TP1<br><input class="select" id="mTp1" type="number" step="any" style="width:100%"></div><div>TP2<br><input class="select" id="mTp2" type="number" step="any" placeholder="optional" style="width:100%"></div><div>TP3<br><input class="select" id="mTp3" type="number" step="any" placeholder="optional" style="width:100%"></div></div>
 <div class="controls" style="margin-top:8px"><button class="btn primary" id="mOpen">Open paper trade</button><span class="muted" id="mMsg"></span></div></section></div>
+<section class="panel" id="cvPanel"><div class="toolbar"><div class="toolbar-title"><b>Clone vs his posts</b><div class="section-subtitle">Every post you checked with “Check against Clone”. Match = the Clone gave BUY on his candle or up to 6 candles before.</div></div><button class="btn" id="cvRefresh">↻ Refresh</button></div>
+<section class="stats" style="grid-template-columns:repeat(5,1fr);margin-top:10px"><div class="card"><div class="label">Posts checked</div><div class="big" id="cvN">0</div></div><div class="card"><div class="label">Match</div><div class="big" id="cvMatch">—</div></div><div class="card"><div class="label">Same candle (1h)</div><div class="big" id="cvSame">—</div></div><div class="card"><div class="label">Stop: his / ours</div><div class="big" id="cvStop">—</div></div><div class="card"><div class="label">His TP2 / TP3 (R)</div><div class="big" id="cvR">—</div></div></section>
+<div class="table"><table style="min-width:900px"><thead><tr><th>Posted</th><th>Coin</th><th>His entry</th><th>His stop</th><th>His targets (R)</th><th>Clone 1h</th><th>Clone 4h</th><th>Our stop</th><th>Result</th></tr></thead><tbody id="cvRows"></tbody></table><div class="empty" id="cvEmpty">Paste one of his Telegram posts above, set when he posted it, and press “Check against Clone”.</div></div></section>
 <section class="panel"><div class="toolbar"><div class="toolbar-title"><b>Open positions</b><div class="section-subtitle">Prices are checked every minute by the server. Close any trade yourself at the current price.</div></div><button class="btn" id="paRefresh">↻ Refresh</button></div>
 <div class="table"><table style="min-width:1000px"><thead><tr><th>Coin</th><th>From</th><th>Status</th><th>Entry</th><th>Stop</th><th>Targets</th><th>Size</th><th>Risk</th><th>P/L now</th><th>Opened</th><th></th></tr></thead><tbody id="paOpenRows"></tbody></table><div class="empty" id="paOpenEmpty">No open trades.</div></div></section>
 <section class="panel"><b>History</b><div class="table"><table style="min-width:950px"><thead><tr><th>Coin</th><th>From</th><th>Result</th><th>P/L</th><th>Return</th><th>How it ended</th><th>Opened</th><th>Closed</th><th>Steps</th></tr></thead><tbody id="paHist"></tbody></table><div class="empty" id="paHistEmpty">No closed trades yet.</div></div></section>
@@ -341,7 +344,7 @@ $('rsRefresh').onclick=loadResults;if(document.querySelector('#page-results.on')
 </script><script>
 /* admin password (only when ADMIN_PASSWORD is set in Vercel) + market mood banner */
 (function(){
-const PROTECTED=['/api/settings/telegram','/api/auto-scan/settings','/api/paper-trades','/api/paper/open','/api/paper/close','/api/paper/settings','/api/paper/reset','/api/signals/','/api/telegram/setup'];const _f=window.fetch.bind(window);
+const PROTECTED=['/api/clone-verify','/api/settings/telegram','/api/auto-scan/settings','/api/paper-trades','/api/paper/open','/api/paper/close','/api/paper/settings','/api/paper/reset','/api/signals/','/api/telegram/setup'];const _f=window.fetch.bind(window);
 window.fetch=async function(url,opt={}){const u=String(url);const m=(opt.method||'GET').toUpperCase();
  if(m==='POST'&&PROTECTED.some(p=>u.startsWith(p))){let pw='';try{pw=localStorage.getItem('hhj_admin')||''}catch(e){}
   opt={...opt,headers:{...(opt.headers||{}),'X-Admin-Password':pw}};let r=await _f(url,opt);
@@ -412,5 +415,27 @@ async function load(){try{SG=await (await fetch('/api/signals')).json();render()
 window.loadSignals=load;$('sgRefresh').onclick=load;$('sgSearch').oninput=()=>SG&&render();$('sgDec').onchange=()=>SG&&render();
 $('sgTg').onclick=async()=>{let r=await fetch('/api/telegram/setup',{method:'POST'});let j=await r.json().catch(()=>({}));$('sgTgMsg').textContent=r.ok&&j.ok?'✅ Telegram buttons connected — tap 💰 Enter / ❌ Skip under new alerts.':'Could not connect: '+(j.detail||JSON.stringify(j.telegram||j).slice(0,120))};
 setInterval(()=>{if(document.querySelector('#page-signals.on'))load()},60000);if(document.querySelector('#page-signals.on'))load();
+})();
+</script><script>
+/* ---- Check a pasted KDRX post against the Clone ---- */
+(function(){
+const pad=n=>String(n).padStart(2,'0');
+function nowLocal(){let d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`}
+$('cvTime').value=nowLocal();
+const cl=x=>!x?'—':x.error?`<span class="muted">${esc(x.error)}</span>`:x.agree?`<span class="badge signal">${esc(x.status)}</span>`:x.agree_recent?`<span class="badge watch">earlier</span>`:`<span class="badge no" title="${esc((x.failed||[]).join(' • '))}">${esc(x.status||'AVOID')}</span>`;
+function render(j){let st=j.stats||{},rows=j.checks||[];
+ $('cvN').textContent=st.checked||0;$('cvMatch').textContent=st.checked?st.match_pct+'%':'—';$('cvSame').textContent=st.checked?st.same_candle_1h_pct+'%':'—';
+ $('cvStop').textContent=st.checked?`${st.his_stop_pct_median}% / ${st.our_stop_pct_median??'—'}%`:'—';$('cvR').textContent=st.checked?`${st.his_tp2_R_median??'—'} / ${st.his_tp3_R_median??'—'}`:'—';
+ $('cvRows').innerHTML=rows.map(x=>`<tr><td>${time(x.posted_at/1000)}</td><td><b>${esc(x.symbol)}</b></td><td>${fp(x.his_entry)}</td><td>${fp(x.his_stop)} <span class="muted">(${x.his_stop_pct}%)</span></td><td>${x.his_targets.map((t,i)=>fp(t)+' <span class="muted">'+x.his_R[i]+'R</span>').join('<br>')}</td><td>${cl(x['1h'])}</td><td>${cl(x['4h'])}</td><td>${x['1h']&&x['1h'].stop_pct!=null?x['1h'].stop_pct+'%':'—'}</td><td>${x.match?'<span class="badge signal">MATCH</span>':'<span class="badge error">NO MATCH</span>'}</td></tr>`).join('');
+ $('cvEmpty').style.display=rows.length?'none':'block'}
+async function load(){try{render(await (await fetch('/api/clone-verify')).json())}catch(e){}}
+$('cvRun').onclick=async()=>{let text=$('paText').value.trim();if(!text){$('cvOut').textContent='Paste his post first.';return}
+ let t=$('cvTime').value?new Date($('cvTime').value).getTime():Date.now();$('cvRun').disabled=true;$('cvOut').textContent='Checking his post against the Clone…';
+ try{let r=await fetch('/api/clone-verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,posted_at:t})});let j=await r.json();
+  if(!r.ok){$('cvOut').textContent='Could not check: '+(j.detail||r.status);return}
+  let x=j.result;$('cvOut').innerHTML=x.match?`<b style="color:var(--green)">Match</b> — the Clone also said BUY on ${esc(x.symbol)} (${x['1h'].agree?'same 1h candle':x['1h'].agree_recent?'a few 1h candles earlier':'4h'}). His stop ${x.his_stop_pct}% • ours ${x['1h'].stop_pct??'—'}%.`:`<b style="color:var(--red)">No match</b> — the Clone said ${esc(x['1h'].status||'—')} on 1h. Failed: ${esc((x['1h'].failed||[]).join(' • ')||'—')}`;
+  render({stats:j.stats,checks:[x]});load()}
+ finally{$('cvRun').disabled=false}};
+$('cvRefresh').onclick=load;window.loadCloneVerify=load;load();
 })();
 </script></body></html>

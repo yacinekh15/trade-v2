@@ -437,6 +437,35 @@ async def paper_settings(body: PaperSettings, x_admin_password: str = Header("",
     _save(_paper.KEY, acc); return {"ok": True, "settings": acc["settings"]}
 
 
+class CloneVerifyReq(BaseModel):
+    text: str
+    posted_at: int = 0          # ms; 0 = now
+
+
+@app.get("/api/clone-verify")
+async def clone_verify_list():
+    import clone_verify as _cv
+    log = _fresh(_cv.KEY, []) or []
+    return {"stats": _cv.stats(log), "checks": log[:200]}
+
+
+@app.post("/api/clone-verify")
+async def clone_verify_run(body: CloneVerifyReq, x_admin_password: str = Header("", alias="X-Admin-Password")):
+    """Compare one pasted KDRX post with what our KDRX Clone said at that moment, and keep the score."""
+    import time as _t
+    import clone_verify as _cv
+    _admin(x_admin_password)
+    try: parsed = _paper.parse_signal(body.text)
+    except ValueError as e: raise HTTPException(400, str(e))
+    at = int(body.posted_at or _t.time() * 1000)
+    if at > _t.time() * 1000 + 60000: raise HTTPException(400, "That time is in the future")
+    try: res = _cv.verify(parsed, at, lambda s, tf, n, end: get_klines(s, tf, n, end))
+    except ValueError as e: raise HTTPException(400, str(e))
+    log = _fresh(_cv.KEY, []) or []
+    _cv.add(log, res); _save(_cv.KEY, log)
+    return {"result": res, "stats": _cv.stats(log)}
+
+
 @app.post("/api/paper/parse")
 async def paper_parse(body: PaperParse):
     try: p = _paper.parse_signal(body.text)
