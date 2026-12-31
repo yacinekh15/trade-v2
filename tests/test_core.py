@@ -611,3 +611,19 @@ def test_clone_verify_record_and_score():
     assert "agree" in res["1h"] and isinstance(res["match"], bool)
     log = clone_verify.add([], res); clone_verify.add(log, res)
     assert len(log) == 1 and clone_verify.stats(log)["checked"] == 1
+
+
+def test_scanner_adds_trigger_time_to_signals():
+    import scanner
+    def fake_scan(sym, tf, data, key, tr=None, ht=None):
+        return [{"symbol": sym, "setup_type": key, "signal": data[-1]["close"] > 100}]
+    data = [{"close_time": i * 3600000 - 1, "close": 99 if i < 7 else 101} for i in range(1, 11)]
+    res = [{"symbol": "X", "setup_type": "EMA200_CROSS", "signal": True}]
+    old = scanner.scan_symbol; scanner.scan_symbol = fake_scan
+    try:
+        scanner._add_trigger_times(res, {"1h": {"X": data}}, "1h", {}, {})
+    finally:
+        scanner.scan_symbol = old
+    assert res[0]["triggered_at"] == 7 * 3600000 - 1 and res[0]["triggered_candles_ago"] == 3
+    import auto_scan
+    assert "Triggered:" in auto_scan.format_alert({**res[0], "symbol": "X", "setup_type": "EMA200_CROSS", "reasons": []}, "1h")

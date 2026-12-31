@@ -82,6 +82,17 @@ def batch_size(jobs):
 
 
 def format_alert(r, timeframe):
+    text = _format_alert(r, timeframe)
+    if r.get("triggered_at"):
+        import datetime as _dt
+        t = _dt.datetime.fromtimestamp((int(r["triggered_at"]) + 1) / 1000, _dt.timezone.utc).strftime("%d %b %H:%M UTC")
+        ago = r.get("triggered_candles_ago", 0)
+        when = "on the last closed candle" if ago == 0 else (f"{ago}+ candles ago" if r.get("triggered_capped") else f"{ago} candle{'s' if ago != 1 else ''} ago")
+        text += f"\n⏱ Triggered: {t} ({when})"
+    return text
+
+
+def _format_alert(r, timeframe):
     pump = r.get("trade_plan") if r.get("setup_type") == "PUMP_EARLY" else None
     if pump:
         ind = r.get("indicators", {})

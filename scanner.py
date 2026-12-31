@@ -63,6 +63,7 @@ def run_scan(symbols, timeframe, strategy="ALL", candle_lookback=280, minimum_li
         for symbol, data in candles.items():
             results.extend(scan_symbol(symbol, exec_tf, data, key, trend_candles.get(symbol), htf_candles.get(symbol)))
 
+    _add_trigger_times(results, candle_sets, timeframe, trend_candles, htf_candles)
     signals = [r for r in results if r.get("signal")]
     if strategy == "TWO_GREEN":
         # TWO_GREEN is ordered by the moment each coin most recently *became*
@@ -89,3 +90,39 @@ def combine_mtf(payloads):
         for r in payload.get("results", []):
             by_symbol.setdefault(r["symbol"], {}).setdefault(r["setup_type"], {})[tf] = r
     return by_symbol
+
+
+TRIGGER_LOOKBACK = 48     # candles to look back for the start of a signal
+
+
+def _add_trigger_times(results, candle_sets, timeframe, trend_candles, htf_candles, budget_s=8.0):
+    """For every signal, find when it was triggered: the first closed candle of its current run of signal
+    candles (re-checks the same strategy on earlier candles). Adds triggered_at (ms, candle close),
+    triggered_candles_ago and triggered_capped (True when it already held TRIGGER_LOOKBACK candles ago).
+    Display only: the strategies and their signals are unchanged."""
+    import time as _t
+    t0 = _t.monotonic()
+    for r in results:
+        if not r.get("signal") or _t.monotonic() - t0 > budget_s:
+            continue
+        key, sym = r.get("setup_type"), r.get("symbol")
+        tf = "5m" if key == "VWAP_RSI_15M_EMA200" else timeframe
+        data = (candle_sets.get(tf) or {}).get(sym) or []
+        if len(data) < 2:
+            continue
+        first, ago = data[-1].get("close_time"), 0
+        for k in range(1, min(TRIGGER_LOOKBACK, len(data) - 1) + 1):
+            part = data[:-k]
+            end = part[-1].get("close_time") or 0
+            tr = [x for x in (trend_candles.get(sym) or []) if x.get("close_time", 0) <= end] if key == "VWAP_RSI_15M_EMA200" else None
+            ht = [x for x in (htf_candles.get(sym) or []) if x.get("close_time", 0) <= end] if htf_candles.get(sym) else None
+            try:
+                prev = [x for x in scan_symbol(sym, tf, part, key, tr, ht) if x.get("setup_type") == key]
+            except Exception:
+                break
+            if not prev or not prev[0].get("signal"):
+                break
+            first, ago = end, k
+        r["triggered_at"] = first
+        r["triggered_candles_ago"] = ago
+        r["triggered_capped"] = ago >= TRIGGER_LOOKBACK
