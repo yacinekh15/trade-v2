@@ -217,6 +217,34 @@ async def clone_check(limit:int=40, offset:int=0):
             "median_his_tp3_R":med([x["his_tp3_R"] for x in ok if x["his_tp3_R"] is not None]),
             "why_not_when_disagree":fails,"rows":rows}
 
+@app.get("/api/kdrx-hidden-check")
+async def kdrx_hidden_check():
+    """Read-only: in his public vr.json, compare the outcomes he claims for trades whose coin he shows
+    with those whose coin he hides (★★★★)."""
+    import requests as _rq
+    try: v=_rq.get(__import__("kdrx_live").VR_URL,timeout=15).json()
+    except Exception as e: raise HTTPException(502,str(e))
+    seen={};rows=[]
+    for w in (v.get("w") or {}).values():
+        for t in w.get("trades",[]) or []:
+            if t.get("seq") in seen: continue
+            seen[t.get("seq")]=1
+            rows.append({"hidden":not str(t.get("sym","")).isalnum(),"st":t.get("st"),"res":t.get("res"),"opened":t.get("opened"),"closed":t.get("closed")})
+    out={}
+    for hid in (False,True):
+        g=[r for r in rows if r["hidden"]==hid]
+        done=[r for r in g if isinstance(r["res"],(int,float))]
+        wins=[r for r in done if r["res"]>0]
+        sts={}
+        for r in g: sts[str(r["st"])]=sts.get(str(r["st"]),0)+1
+        pos=sum(r["res"] for r in done if r["res"]>0); neg=-sum(r["res"] for r in done if r["res"]<0)
+        months={}
+        for r in g:
+            m=str(r["opened"])[:7]; months[m]=months.get(m,0)+1
+        out["hidden" if hid else "visible"]={"trades":len(g),"closed_with_result":len(done),"win_pct":round(100*len(wins)/len(done),1) if done else None,
+            "claimed_pf":round(pos/neg,2) if neg else None,"status_counts":sts,"by_month":months}
+    return out
+
 @app.get("/api/coins")
 async def coins(): return {"name":"user-provided coin universe","count":len(load_coins()),"coins":load_coins()}
 
