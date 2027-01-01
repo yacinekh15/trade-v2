@@ -209,3 +209,24 @@ def weekly_summary(closed, now=None, days=7):
         lines.append(f"• {r['strategy'].replace('_', ' ')} {r['tf']}: {r['trades']} trades, win {r['win_rate']*100:.0f}%, PF {pf}, {r['sum_r']:+.1f}R")
     lines.append("\nForward-test rules: ≥60 trades, PF ≥ 1.3, every month profitable. Paper only until passed.")
     return "\n".join(lines)
+
+
+def period_start(closed, period, now_ms):
+    """Start (signal time, ms) for a results period: 'all', '7d', '30d', or 'same' = the date from which
+    every strategy with 5+ closed trades was being tracked, so all of them are compared on the same dates."""
+    if period == "7d":
+        return now_ms - 7 * 86400000
+    if period == "30d":
+        return now_ms - 30 * 86400000
+    if period == "same":
+        first = {}
+        cnt = {}
+        for r in closed:
+            if r.get("status") != "closed":
+                continue
+            k = r["strategy"]
+            cnt[k] = cnt.get(k, 0) + 1
+            first[k] = min(first.get(k, r["signal_time"]), r["signal_time"])
+        starts = [first[k] for k in first if cnt[k] >= 5]
+        return max(starts) if starts else 0
+    return 0

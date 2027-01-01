@@ -627,3 +627,13 @@ def test_scanner_adds_trigger_time_to_signals():
     assert res[0]["triggered_at"] == 7 * 3600000 - 1 and res[0]["triggered_candles_ago"] == 3
     import auto_scan
     assert "Triggered:" in auto_scan.format_alert({**res[0], "symbol": "X", "setup_type": "EMA200_CROSS", "reasons": []}, "1h")
+
+
+def test_results_same_dates_period():
+    import tracker
+    rows = [{"strategy": "A", "status": "closed", "signal_time": t} for t in (100, 200, 300, 400, 500)] + \
+           [{"strategy": "B", "status": "closed", "signal_time": t} for t in (350, 360, 370, 380, 390)] + \
+           [{"strategy": "C", "status": "closed", "signal_time": 999}]            # under 5 trades: ignored
+    assert tracker.period_start(rows, "same", 0) == 350
+    assert tracker.period_start(rows, "all", 0) == 0
+    assert tracker.period_start(rows, "7d", 10 * 86400000) == 3 * 86400000

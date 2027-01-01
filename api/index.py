@@ -359,16 +359,21 @@ async def auto_scan_status():
 
 
 @app.get("/api/tracker")
-async def tracker_results():
-    """Forward-test results of every tracked signal (paper trading on real prices, with fees)."""
+async def tracker_results(period: str = "all"):
+    """Forward-test results of every tracked signal (paper trading on real prices, with fees).
+    period: all | same (same dates for every strategy) | 7d | 30d."""
+    import time as _t
     import tracker as _tr
     data = _fresh(_tr.KEY, {}) or {}
     closed = data.get("closed", []); active = data.get("active", [])
-    return {"updated": data.get("updated"), "stats": _tr.stats(closed),
+    since = _tr.period_start(closed, period if period in ("all", "same", "7d", "30d") else "all", int(_t.time() * 1000))
+    in_period = [r for r in closed if r.get("signal_time", 0) >= since]
+    return {"updated": data.get("updated"), "stats": _tr.stats(in_period), "period": period, "period_from": since,
+            "same_from": _tr.period_start(closed, "same", 0),
             "active": sorted(active, key=lambda r: -r.get("created", 0)),
             "closed": sorted(closed, key=lambda r: -(r.get("closed_at") or 0))[:300],
             "cancelled": sum(1 for r in closed if r.get("status") == "cancelled"),
-            "kdrx_claimed": _kdrx_claimed(closed)}
+            "kdrx_claimed": _kdrx_claimed(in_period)}
 
 
 def _kdrx_claimed(closed):
