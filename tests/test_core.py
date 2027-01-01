@@ -637,3 +637,11 @@ def test_results_same_dates_period():
     assert tracker.period_start(rows, "same", 0) == 350
     assert tracker.period_start(rows, "all", 0) == 0
     assert tracker.period_start(rows, "7d", 10 * 86400000) == 3 * 86400000
+
+
+def test_same_dates_uses_his_vs_clone_pair():
+    import tracker
+    rows = [{"strategy": "KDRX_REAL", "status": "closed", "signal_time": t} for t in (10, 20, 30, 40, 50)] + \
+           [{"strategy": "KDRX_CLONE", "status": "closed", "signal_time": t} for t in (25, 26, 27, 28, 29)] + \
+           [{"strategy": "PUMP_EARLY", "status": "closed", "signal_time": t} for t in (90, 91, 92, 93, 94)]
+    assert tracker.period_start(rows, "same", 0) == 25

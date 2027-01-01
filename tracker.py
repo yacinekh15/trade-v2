@@ -227,6 +227,9 @@ def period_start(closed, period, now_ms):
             k = r["strategy"]
             cnt[k] = cnt.get(k, 0) + 1
             first[k] = min(first.get(k, r["signal_time"]), r["signal_time"])
+        pair = [first[k] for k in ("KDRX_REAL", "KDRX_CLONE") if cnt.get(k, 0) >= 5]
+        if len(pair) == 2:                       # his signals vs our Clone: the comparison that matters
+            return max(pair)
         starts = [first[k] for k in first if cnt[k] >= 5]
         return max(starts) if starts else 0
     return 0
