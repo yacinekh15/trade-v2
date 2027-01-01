@@ -222,7 +222,7 @@ async def kdrx_hidden_check():
     """Read-only: in his public vr.json, compare the outcomes he claims for trades whose coin he shows
     with those whose coin he hides (★★★★)."""
     import requests as _rq
-    try: v=_rq.get(__import__("kdrx_live").VR_URL,timeout=15).json()
+    try: v=_rq.get(__import__("kdrx_live").URL,timeout=15).json()
     except Exception as e: raise HTTPException(502,str(e))
     seen={};rows=[]
     for w in (v.get("w") or {}).values():
